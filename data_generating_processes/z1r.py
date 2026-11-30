@@ -167,7 +167,6 @@ def all_sequences(n_tokens, length):
     """Every token sequence of the given length, as an integer array of shape (n_tokens**length, length)."""
     return np.array(list(itertools.product(range(n_tokens), repeat=length)))
 
-
 def beliefs_for_sequences(T, sequences):
     """
     Run the update rule on many sequences at once.

@@ -52,6 +52,11 @@ def final_hook_name(model):
     """The residual stream after the last block, before the final LayerNorm."""
     return f"blocks.{model.cfg.n_layers - 1}.hook_resid_post"
 
+def hook_for_layer(layer):
+    """0 = the embeddings (entering block 0); k = the residual stream after block k-1."""
+    if layer == 0:
+        return "blocks.0.hook_resid_pre"
+    return f"blocks.{layer - 1}.hook_resid_post"
 
 def get_activations(model, sequences, hook_name=None):
     """Residual-stream activations for a batch of sequences: array (n_sequences, positions, d_model)."""
