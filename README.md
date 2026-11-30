@@ -1,0 +1,1 @@
+This project starts by reproducing the belief-state simplex of Shai et al. (2024) in a small transformer, as part of my Bluedot Technical AI project sprint. 
