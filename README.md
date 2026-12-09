@@ -39,7 +39,7 @@ where $\bar a$ is the mean and $s(a)$ the standard deviation of the coordinates 
 **Definition (readout-limited optimum).**
 
 $$
-\varepsilon^*_3 = \min_{m,\,g,\,h} \sum_{\text{prefix}} w(\text{prefix}) \min_{\theta \in [0, 2\pi)} \mathrm{KL}\left(p^*_{\text{prefix}} \,\middle\|\, \mathrm{softmax}\big(\ell(\theta)\big)\right)
+\varepsilon^*{3} = \min_{m,\,g,\,h} \sum_{\text{prefix}} w(\text{prefix}) \min_{\theta \in [0, 2\pi)} \mathrm{KL}\left(p^*_{\text{prefix}} \,\middle\|\, \mathrm{softmax}\big(\ell(\theta)\big)\right)
 $$
 
 This is the excess loss of an imaginary model whose head has the best possible curve and whose earlier layers place every prefix at its best point on that curve. No width-3 model with an ideal LayerNorm can do better. By the claim above, $\varepsilon^*_d = 0$ for $d \ge 4$.
