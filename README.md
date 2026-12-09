@@ -26,9 +26,9 @@ I propose two linked pieces of work on a single Mess3 process:
 **Claim (shape of the reachable predictions — still to be verified).**
 With an ideal LayerNorm (its small constant $\epsilon_{\mathrm{LN}}$ set to 0),
 
-$$
+```math
 \mathrm{LN}(a) = \gamma \odot \frac{a - \bar a\,\mathbf{1}}{s(a)} + \beta,
-$$
+```
 
 where $\bar a$ is the mean and $s(a)$ the standard deviation of the coordinates of $a$. The normalised vector has mean zero and length $\sqrt{d}$, so it lies on a sphere $S^{d-2}$. The logits are therefore an affine image of that sphere.
 
@@ -38,24 +38,24 @@ where $\bar a$ is the mean and $s(a)$ the standard deviation of the coordinates 
 
 **Definition (readout-limited optimum).**
 
-$$
-\varepsilon^*{3} = \min_{m,\,g,\,h} \sum_{\text{prefix}} w(\text{prefix}) \min_{\theta \in [0, 2\pi)} \mathrm{KL}\left(p^*_{\text{prefix}} \,\middle\|\, \mathrm{softmax}\big(\ell(\theta)\big)\right)
-$$
+```math
+\varepsilon^{\ast}_3 = \min_{m,\,g,\,h} \sum_{\text{prefix}} w(\text{prefix}) \min_{\theta \in [0, 2\pi)} \mathrm{KL}\left(p^{\ast}_{\text{prefix}} \,\middle\|\, \mathrm{softmax}\big(\ell(\theta)\big)\right)
+```
 
-This is the excess loss of an imaginary model whose head has the best possible curve and whose earlier layers place every prefix at its best point on that curve. No width-3 model with an ideal LayerNorm can do better. By the claim above, $\varepsilon^*_d = 0$ for $d \ge 4$.
+This is the excess loss of an imaginary model whose head has the best possible curve and whose earlier layers place every prefix at its best point on that curve. No width-3 model with an ideal LayerNorm can do better. By the claim above, $\varepsilon^{\ast}_d = 0$ for $d \ge 4$.
 
 **Definition (three-way split of a trained model's excess loss).**
 For a trained width-3 model, let $\ell_{\text{model}}(\theta)$ be the curve its own head produces, and
 
-$$
-\varepsilon_{\text{curve}} = \sum w \min_\theta \mathrm{KL}\left(p^* \,\middle\|\, \mathrm{softmax}\big(\ell_{\text{model}}(\theta)\big)\right).
-$$
+```math
+\varepsilon_{\text{curve}} = \sum w \min_\theta \mathrm{KL}\left(p^{\ast} \,\middle\|\, \mathrm{softmax}\big(\ell_{\text{model}}(\theta)\big)\right).
+```
 
-Then $\varepsilon^*_3 \le \varepsilon_{\text{curve}} \le \varepsilon$, and
+Then $\varepsilon^{\ast}_3 \le \varepsilon_{\text{curve}} \le \varepsilon$, and
 
-$$
-\varepsilon = \underbrace{\varepsilon^*_3}_{\text{limit (storage)}} + \underbrace{\left(\varepsilon_{\text{curve}} - \varepsilon^*_3\right)}_{\text{head has a worse curve}} + \underbrace{\left(\varepsilon - \varepsilon_{\text{curve}}\right)}_{\text{prefixes placed badly on the curve}}
-$$
+```math
+\varepsilon = \underbrace{\varepsilon^{\ast}_3}_{\text{limit (storage)}} + \underbrace{\left(\varepsilon_{\text{curve}} - \varepsilon^{\ast}_3\right)}_{\text{head has a worse curve}} + \underbrace{\left(\varepsilon - \varepsilon_{\text{curve}}\right)}_{\text{prefixes placed badly on the curve}}
+```
 
 The first term is a hard limit. The second is an optimisation failure of the head. The third mixes limits on what the narrow layers can compute with optimisation; this plan cannot separate those two (see the stretch goals).
 
