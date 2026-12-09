@@ -12,8 +12,11 @@ This repository plans to address these 2 limitations.
 I propose two linked pieces of work on a single Mess3 process:
 
 1. Compute the theoretically possible lowest loss that any model with a width-3 output head could reach, and split each trained model's excess loss into 3 components:
+
 i. the mathematical limit
+
 ii. the shape of the head
+
 iii. the placement of inputs
 
 2. Decode the belief through the model's own output head, with no fitted probe, and prove that a bound that ties the error to this decode to the excess loss. Compare with the linear probe at every width.
