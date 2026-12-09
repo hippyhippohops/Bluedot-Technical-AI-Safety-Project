@@ -21,7 +21,8 @@ import numpy as np
 import torch
 import torch.nn.functional as F
 
-from data_generating_processes.z1r import possible_sequences, sample_batch, make_z1r, optimal_loss, N_TOKENS
+from data_generating_processes.z1r import possible_sequences, sample_batch, make_z1r, optimal_loss
+from data_generating_processes.mess3 import make_mess3
 from model import build_model, get_activations, hook_for_layer, save_model, N_LAYERS
 
 class ExactEvaluator:
@@ -38,17 +39,21 @@ class ExactEvaluator:
         self.probs = probs
         self.optimal_loss = optimal_loss
 
-    def loss(self, model):
-        sequences = torch.as_tensor(self.sequences, device=model.cfg.device)
-        inputs = sequences[:, :-1]                # tokens 1..n
-        targets = sequences[:, 1:]                # tokens 2..n+1
-        with torch.no_grad():                     # no gradients needed for evaluation
-            logits = model(inputs)                # shape (n_sequences, n, vocabulary)
-        log_probs = F.log_softmax(logits, dim=-1)
-        # Pick out the log-probability the model gave to the token that actually came next.
-        target_log_probs = log_probs.gather(dim=-1, index=targets[..., None]).squeeze(-1)
-        loss_per_sequence = -target_log_probs.mean(dim=1).cpu().numpy()
-        return float((self.probs * loss_per_sequence).sum())
+    def loss(self, model, batch_size=8192):
+        # Mess3 has 177,147 sequences of length 11: too many to feed through the model at once,
+        # so they go in batches. Z1R has few sequences and still goes in one batch.
+        loss_per_sequence = []
+        for start in range(0, len(self.sequences), batch_size):
+            sequences = torch.as_tensor(self.sequences[start:start + batch_size], device=model.cfg.device)
+            inputs = sequences[:, :-1]                # tokens 1..n
+            targets = sequences[:, 1:]                # tokens 2..n+1
+            with torch.no_grad():                     # no gradients needed for evaluation
+                logits = model(inputs)                # shape (n_sequences, n, vocabulary)
+            log_probs = F.log_softmax(logits, dim=-1)
+            # Pick out the log-probability the model gave to the token that actually came next.
+            target_log_probs = log_probs.gather(dim=-1, index=targets[..., None]).squeeze(-1)
+            loss_per_sequence.append(-target_log_probs.mean(dim=1).cpu().numpy())
+        return float((self.probs * np.concatenate(loss_per_sequence)).sum())
 
     def normalised_loss(self, model):
         return self.loss(model) / self.optimal_loss
@@ -93,33 +98,40 @@ def train(model, T, rng, evaluator, n_steps=3000, batch_size=64, learning_rate=1
     return history
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description="Train a transformer on Z1R and save its residual stream.")
+    parser = argparse.ArgumentParser(description="Train a transformer on Z1R or Mess3 and save it.")
+    parser.add_argument("--process", default="z1r", choices=["z1r", "mess3"], help="which process to train on")
     parser.add_argument("--d_model", type=int, default=64, help="residual stream width (same for every layer)")
     parser.add_argument("--seed", type=int, default=0, help="seed for training data and initial weights")
     parser.add_argument("--steps", type=int, default=3000, help="number of training steps")
+    parser.add_argument("--log_every", type=int, default=250, help="measure the exact loss every this many steps (slow for Mess3)")
     parser.add_argument("--tokens", default="data/z1r/z1r_tokens_len10.npy", help="token sequences to record activations for")
     args = parser.parse_args()
 
     CONTEXT_LENGTH = 10
-    T = make_z1r()
+    T = make_z1r() if args.process == "z1r" else make_mess3()
     evaluator = ExactEvaluator(T, CONTEXT_LENGTH, optimal_loss(T, CONTEXT_LENGTH))
 
     torch.manual_seed(args.seed)
     rng = np.random.default_rng(args.seed)
-    model = build_model(args.d_model, N_TOKENS, n_ctx=CONTEXT_LENGTH, seed=args.seed)
-    history = train(model, T, rng, evaluator, n_steps=args.steps)
+    model = build_model(args.d_model, T.shape[0], n_ctx=CONTEXT_LENGTH, seed=args.seed)
+    history = train(model, T, rng, evaluator, n_steps=args.steps, log_every=args.log_every)
 
     # This saves the model. This is so that activations can be recorded again later, 
     # for example from a different set of sequences, without retraining.
     os.makedirs("runs", exist_ok=True)
-    save_model(model, f"runs/z1r_d{args.d_model}_seed{args.seed}_steps{args.steps}.pt")
+    path = f"runs/{args.process}_d{args.d_model}_seed{args.seed}_steps{args.steps}.pt"
+    save_model(model, path)
+    print(f"Saved {path}")
 
-    tokens = np.load(args.tokens)
-    if tokens.shape[1] != model.cfg.n_ctx:
-        raise ValueError(f"Sequences have length {tokens.shape[1]}, but the model reads {model.cfg.n_ctx} tokens")
+    # Activations are saved for Z1R only. Mess3 has 59,049 sequences of length 10, so the activations of
+    # one width-64 model would take about 1.4 GB. The Mess3 analysis loads the saved model instead.
+    if args.process == "z1r":
+        tokens = np.load(args.tokens)
+        if tokens.shape[1] != model.cfg.n_ctx:
+            raise ValueError(f"Sequences have length {tokens.shape[1]}, but the model reads {model.cfg.n_ctx} tokens")
 
-    for layer in range(N_LAYERS + 1):          # 0, 1, 2, 3, 4
-        X = get_activations(model, tokens, hook_name=hook_for_layer(layer))
-        path = f"data/z1r/z1r_X_len10_d{args.d_model}_seed{args.seed}_steps{args.steps}_layer{layer}.npy"
-        np.save(path, X)
-        print(f"Saved {path}  shape {X.shape}")
+        for layer in range(N_LAYERS + 1):          # 0, 1, 2, 3, 4
+            X = get_activations(model, tokens, hook_name=hook_for_layer(layer))
+            path = f"data/z1r/z1r_X_len10_d{args.d_model}_seed{args.seed}_steps{args.steps}_layer{layer}.npy"
+            np.save(path, X)
+            print(f"Saved {path}  shape {X.shape}")
