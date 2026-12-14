@@ -96,7 +96,7 @@ Using Step 1,
 
 The length of $a - \bar a\mathbf{1}$ cancels, so every $a$ gives the same length.
 
-**Worked example** ($d = 2$, $a = (2, 4)$):
+**Worked example** ($`d = 2`$, $`a = (2, 4)`$):
 
 ```math
 \bar a = \tfrac{1}{2}(2 + 4) = 3, \qquad
@@ -420,7 +420,7 @@ For a trained width-3 model, let $\ell_{\text{model}}(\theta)$ be the curve its 
 \varepsilon_{\text{curve}} = \sum w \min_\theta \mathrm{KL}\left(p^{\ast} \,\middle\|\, \mathrm{softmax}\big(\ell_{\text{model}}(\theta)\big)\right).
 ```
 
-Then $\varepsilon^{\ast}_3 \le \varepsilon_{\text{curve}} \le \varepsilon$, and
+Then $`\varepsilon^{\ast}_3 \le \varepsilon_{\text{curve}} \le \varepsilon`$, and
 
 ```math
 \varepsilon = \underbrace{\varepsilon^{\ast}_3}_{\text{limit (storage)}} + \underbrace{\left(\varepsilon_{\text{curve}} - \varepsilon^{\ast}_3\right)}_{\text{head has a worse curve}} + \underbrace{\left(\varepsilon - \varepsilon_{\text{curve}}\right)}_{\text{prefixes placed badly on the curve}}
