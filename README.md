@@ -14,25 +14,25 @@ Let $`\mathcal{S} = \{0, 1, 2\}`$ be the set of hidden states and $`\mathcal{A} 
 
 ```math
 T^{(k)}_{ij} = \Pr(\text{emit token } k \text{ and move to state } j \mid \text{state } i)
-= \bigl(y \text{ if } i = j, \text{ else } x\bigr)\,\bigl(\alpha \text{ if } j = k, \text{ else } \beta_{\mathrm{M}}\bigr), \tag{1.1}
+= \bigl(y \text{ if } i = j, \text{ else } x\bigr)\,\bigl(\alpha \text{ if } j = k, \text{ else } \beta_{\mathrm{M}}\bigr) \qquad\qquad (1.1)
 ```
 
 for $`i, j \in \mathcal{S}`$ and $`k \in \mathcal{A}`$, identified with $`\{0, 1, 2\}`$. An observer who sees the tokens $`s_1, \dots, s_t`$ but not the hidden states holds a belief $`\eta_t`$, the probability distribution over the hidden states given the tokens seen so far. Starting from the stationary distribution $`\eta_0`$, the belief is updated by
 
 ```math
-\eta_t = \frac{\eta_{t-1} T^{(s_t)}}{\eta_{t-1} T^{(s_t)} \mathbf{1}}, \qquad t = 1, 2, \dots \tag{1.2}
+\eta_t = \frac{\eta_{t-1} T^{(s_t)}}{\eta_{t-1} T^{(s_t)} \mathbf{1}}, \qquad t = 1, 2, \dots \qquad\qquad (1.2)
 ```
 
 The beliefs of Mess3 form a fractal subset of the probability triangle [6, 8]. The optimal prediction of the next token after a prefix $`s = (s_1, \dots, s_t)`$ is
 
 ```math
-p^{\ast}_s = \eta_t N, \qquad N_{ik} = \sum_{j} T^{(k)}_{ij} = \Pr(\text{next token } k \mid \text{state } i). \tag{1.3}
+p^{\ast}_s = \eta_t N, \qquad N_{ik} = \sum_{j} T^{(k)}_{ij} = \Pr(\text{next token } k \mid \text{state } i). \qquad\qquad (1.3)
 ```
 
 We consider a transformer with residual stream width $`d`$ that reads contexts of 10 tokens and is trained to predict the next token. At each position the model has seen a prefix $`s`$ of length $`t \in \{1, \dots, 10\}`$ and outputs a prediction $`q_s`$. Its expected loss exceeds the optimal loss $`H^{\ast}`$ by
 
 ```math
-\varepsilon = \sum_{s} w(s)\, \mathrm{KL}\bigl(p^{\ast}_s \,\big\|\, q_s\bigr), \qquad w(s) = \frac{\Pr(s)}{10}, \tag{1.4}
+\varepsilon = \sum_{s} w(s)\, \mathrm{KL}\bigl(p^{\ast}_s \,\big\|\, q_s\bigr), \qquad w(s) = \frac{\Pr(s)}{10} \qquad\qquad (1.4)
 ```
 
 where the sum runs over the $`3 + 3^2 + \dots + 3^{10} = 88{,}572`$ distinct prefixes and the weights $`w`$ sum to one. We call $`\varepsilon`$ the excess loss. In this repository, we are interested in the following question.
@@ -59,7 +59,7 @@ In this section, we characterize the set of next-token predictions that the outp
 ```math
 \mathrm{LN}(a) = \gamma \odot \frac{a - \bar a \mathbf{1}}{\sqrt{s(a)^2 + \epsilon_{\mathrm{LN}}}} + \beta, \qquad
 \bar a = \frac{1}{d}\sum_{i=1}^{d} a_i, \qquad
-s(a) = \Bigl(\frac{1}{d}\sum_{i=1}^{d}(a_i - \bar a)^2\Bigr)^{1/2}, \tag{2.1}
+s(a) = \Bigl(\frac{1}{d}\sum_{i=1}^{d}(a_i - \bar a)^2\Bigr)^{1/2} \qquad\qquad (2.1)
 ```
 
 where $`\gamma, \beta \in \mathbb{R}^d`$ are learned and $`\epsilon_{\mathrm{LN}} = 10^{-5}`$ is a small constant. Note that $`s(a)`$ divides by $`d`$, as in PyTorch and TransformerLens, and not by $`d - 1`$. The logits are $`z = W_U \mathrm{LN}(a) + b_U \in \mathbb{R}^3`$, where we write $`W_U`$ as a $`3 \times d`$ matrix (TransformerLens stores its transpose and computes `LN(a) @ W_U + b_U`), and the prediction is $`q = \mathrm{softmax}(z)`$. We say that LayerNorm is *ideal* if $`\epsilon_{\mathrm{LN}} = 0`$. Throughout, $`H_n = \{v \in \mathbb{R}^n : v_1 + \dots + v_n = 0\}`$ denotes the mean-zero subspace of $`\mathbb{R}^n`$, and $`\mathbf{1}`$ denotes the vector of all ones.
@@ -67,18 +67,14 @@ where $`\gamma, \beta \in \mathbb{R}^d`$ are learned and $`\epsilon_{\mathrm{LN}
 Since $`\mathrm{softmax}(z + t\mathbf{1})_k = e^{t} e^{z_k} / (e^{t} \sum_j e^{z_j}) = \mathrm{softmax}(z)_k`$ for every $`t \in \mathbb{R}`$, the prediction depends on $`z`$ only through its mean-zero part
 
 ```math
-\ell = P z, \qquad P = I - \tfrac{1}{3}\mathbf{1}\mathbf{1}^{\top}, \tag{2.2}
+\ell = P z, \qquad P = I - \tfrac{1}{3}\mathbf{1}\mathbf{1}^{\top} \qquad\qquad (2.2)
 ```
 
 which lies in the plane $`H_3`$ of token space. The next theorem describes the set of mean-zero logits a head can reach.
 
 **Theorem 2.1.** *Assume that LayerNorm is ideal and let $`u = (a - \bar a\mathbf{1})/s(a)`$ for $`a \in \mathbb{R}^d`$ with $`s(a) \neq 0`$. Then $`u \in H_d`$ and $`\lVert u \rVert_2 = \sqrt{d}`$, so $`u`$ lies on a sphere $`S^{d-2}`$ of radius $`\sqrt{d}`$ in $`H_d`$, and every point of this sphere is attained. Consequently, the reachable mean-zero logits form an affine image of $`S^{d-2}`$ in $`H_3`$. In particular:*
 
-1. *for $`d = 3`$, the reachable mean-zero logits form the closed curve*
-   ```math
-   \ell(\theta) = m + g\cos\theta + h\sin\theta, \qquad \theta \in [0, 2\pi), \tag{2.3}
-   ```
-   *with $`m, g, h \in H_3`$ determined by $`(\gamma, \beta, W_U, b_U)`$. This curve is an ellipse, possibly degenerate, and it is described by five numbers;*
+1. *for $`d = 3`$, the reachable mean-zero logits form the closed curve* $`\ell(\theta) = m + g\cos\theta + h\sin\theta`$, $`\theta \in [0, 2\pi)`$ **(2.3)**, *with $`m, g, h \in H_3`$ determined by $`(\gamma, \beta, W_U, b_U)`$. This curve is an ellipse, possibly degenerate, and it is described by five numbers;*
 2. *for $`d \ge 4`$, if the linear part of the head has rank two on $`H_d`$, the reachable mean-zero logits form a filled ellipse;*
 3. *for $`d = 2`$, the head can produce only two different predictions.*
 
@@ -91,7 +87,7 @@ which lies in the plane $`H_3`$ of token space. The next theorem describes the s
 The set $`H_d`$ is cut out by one linear equation, so it has dimension $`d - 1`$, and the sphere of radius $`\sqrt{d}`$ in it is $`(d-2)`$-dimensional. For any $`v \in H_d`$ with $`\lVert v \rVert_2 = \sqrt{d}`$, the choice $`a = v`$ gives $`\bar a = 0`$ and $`s(a) = 1`$, hence $`u = v`$. Writing $`\gamma \odot u = \mathrm{diag}(\gamma) u`$ and using (2.1) and (2.2), we obtain
 
 ```math
-\ell = L u + m, \qquad L = P\, W_U \operatorname{diag}(\gamma), \qquad m = P\,(W_U \beta + b_U), \tag{2.4}
+\ell = L u + m, \qquad L = P\, W_U \mathrm{diag}(\gamma), \qquad m = P\,(W_U \beta + b_U) \qquad\qquad (2.4)
 ```
 
 which is affine in $`u`$.
@@ -129,7 +125,7 @@ The next lemma shows that, for $`d \ge 4`$, the filled ellipse can contain every
 **Lemma 2.2.** *The matrix $`N`$ in (1.3) satisfies $`N = c\, I + b\, \mathbf{1}\mathbf{1}^{\top}`$ with*
 
 ```math
-c = (1 - 3x)\Bigl(\alpha - \frac{1 - \alpha}{2}\Bigr), \qquad b = \frac{1 - c}{3}. \tag{2.5}
+c = (1 - 3x)\Bigl(\alpha - \frac{1 - \alpha}{2}\Bigr), \qquad b = \frac{1 - c}{3}. \qquad\qquad (2.5)
 ```
 
 *Consequently, $`b \le p^{\ast}_{s,k} \le c + b`$ for every prefix $`s`$ and token $`k`$, and the mean-zero optimal logits $`\ell^{\ast}_s = \log p^{\ast}_s - \overline{\log p^{\ast}_s}\,\mathbf{1}`$ satisfy $`|\ell^{\ast}_{s,k}| \le \log\bigl((c + b)/b\bigr)`$.*
@@ -165,7 +161,7 @@ Boundedness is essential here: if some optimal probability could be arbitrarily 
 **Definition 2.4 (Readout-limited optimum).**
 
 ```math
-\varepsilon^{\ast}_3 = \min_{m,\, g,\, h \,\in\, H_3} \; \sum_{s} w(s) \min_{\theta \in [0, 2\pi)} \mathrm{KL}\Bigl(p^{\ast}_s \,\Big\|\, \mathrm{softmax}\bigl(\ell(\theta)\bigr)\Bigr). \tag{2.6}
+\varepsilon^{\ast}_3 = \min_{m,\, g,\, h \,\in\, H_3} \; \sum_{s} w(s) \min_{\theta \in [0, 2\pi)} \mathrm{KL}\Bigl(p^{\ast}_s \,\Big\|\, \mathrm{softmax}\bigl(\ell(\theta)\bigr)\Bigr). \qquad\qquad (2.6)
 ```
 
 The quantity $`\varepsilon^{\ast}_3`$ is the excess loss of an imaginary width-3 model whose head has the best possible curve and whose earlier layers place every prefix at its best point on that curve. By Theorem 2.1(i), no width-3 model with an ideal LayerNorm has an excess loss below $`\varepsilon^{\ast}_3`$. Defining $`\varepsilon^{\ast}_d`$ in the same way for $`d \ge 4`$, Corollary 2.3 gives $`\varepsilon^{\ast}_d = 0`$.
@@ -173,13 +169,13 @@ The quantity $`\varepsilon^{\ast}_3`$ is the excess loss of an imaginary width-3
 **Definition 2.5 (Three-way split).** For a trained width-3 model, let $`\ell_{\mathrm{model}}(\theta)`$ be the curve (2.3) of its own head and
 
 ```math
-\varepsilon_{\mathrm{curve}} = \sum_{s} w(s) \min_{\theta \in [0, 2\pi)} \mathrm{KL}\Bigl(p^{\ast}_s \,\Big\|\, \mathrm{softmax}\bigl(\ell_{\mathrm{model}}(\theta)\bigr)\Bigr). \tag{2.7}
+\varepsilon_{\mathrm{curve}} = \sum_{s} w(s) \min_{\theta \in [0, 2\pi)} \mathrm{KL}\Bigl(p^{\ast}_s \,\Big\|\, \mathrm{softmax}\bigl(\ell_{\mathrm{model}}(\theta)\bigr)\Bigr). \qquad\qquad (2.7)
 ```
 
 The excess loss of the model is split as
 
 ```math
-\varepsilon = \underbrace{\varepsilon^{\ast}_3}_{\text{limit}} + \underbrace{\bigl(\varepsilon_{\mathrm{curve}} - \varepsilon^{\ast}_3\bigr)}_{\text{curve term}} + \underbrace{\bigl(\varepsilon - \varepsilon_{\mathrm{curve}}\bigr)}_{\text{placement term}}. \tag{2.8}
+\varepsilon = \underbrace{\varepsilon^{\ast}_3}_{\text{limit}} + \underbrace{\bigl(\varepsilon_{\mathrm{curve}} - \varepsilon^{\ast}_3\bigr)}_{\text{curve term}} + \underbrace{\bigl(\varepsilon - \varepsilon_{\mathrm{curve}}\bigr)}_{\text{placement term}}. \qquad\qquad (2.8)
 ```
 
 **Proposition 2.6.** *If LayerNorm is ideal, then $`\varepsilon^{\ast}_3 \le \varepsilon_{\mathrm{curve}} \le \varepsilon`$, so all three terms in (2.8) are nonnegative.*
@@ -203,7 +199,7 @@ We test the following hypotheses, which were fixed in a research plan before the
 **H2 (open question).** *How much of the excess loss of trained width-3 models is the limit?* We measure this by the storage ratio
 
 ```math
-\rho = \frac{\operatorname{median}_{\text{seeds}}(\varepsilon)}{\varepsilon^{\ast}_3}. \tag{3.1}
+\rho = \frac{\mathrm{median}_{\text{seeds}}(\varepsilon)}{\varepsilon^{\ast}_3}. \qquad\qquad (3.1)
 ```
 
 This hypothesis matters because it decides between two readings of the width-3 failure. If $`\rho`$ is close to one, trained models are about as good as a width-3 head allows, and the failure is storage at the readout. If $`\rho`$ is large, a width-3 head allows much better predictions than trained models reach, and the failure lies elsewhere.
@@ -239,7 +235,7 @@ We use Mess3 with $`(x, \alpha) = (0.05, 0.85)`$ [8] and contexts of 10 tokens. 
 **Metric:** We report the excess loss (1.4) in nats and as a percentage of the optimal loss,
 
 ```math
-E[q] = 100 \times \frac{\varepsilon}{H^{\ast}}\;\%. \tag{3.2}
+E[q] = 100 \times \frac{\varepsilon}{H^{\ast}}\;\%. \qquad\qquad (3.2)
 ```
 
 This metric measures how far a model is from optimal prediction on the whole distribution of prefixes. As a validation gate for the training pipeline, every width-64 model must reach $`E < 0.1\%`$.
