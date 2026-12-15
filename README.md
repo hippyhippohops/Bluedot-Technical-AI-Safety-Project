@@ -1,457 +1,277 @@
-## Introduction
-Wright ([squeezing-belief-geometries](https://github.com/KyleJWright/squeezing-belief-geometries), 2026) trained a small transformer on the Mess3 process and shrank the residual stream from width 64 down to width 2. A linear probe recovers the belief geometry down to width 4 and fails at width 3. He lists 2 limitations:
+# How Much of a Narrow Transformer's Failure Is Forced by Its Readout?
 
-1. Storage, computation or optimization? He acknowledges that a failure at width 3 could come from storage, computation or optimisation; the large spread between seeds at width 3 suggests optimisation plays a part. The readout limit explains the threshold but does not exclude the others.
+**Aravinth Ravi**
 
-2. Linear probes only. At small widths a belief may still be present but encoded nonlinearly, and a linear probe would miss it. This matters for the link to superposition, which is about features recovered nonlinearly despite interference.
+## Abstract
 
-This repository plans to address these 2 limitations. This work relies on the following papers:
-- Shai et al. (2024), *Transformers represent belief state geometry in their residual stream*, [arXiv:2405.15943](https://arxiv.org/abs/2405.15943)
-- Marzen and Crutchfield (2017), *Nearly Maximally Predictive Features and Their Dimensions*, [arXiv:1702.08565](https://arxiv.org/abs/1702.08565)
-- Yang et al. (2017), *Breaking the Softmax Bottleneck: A High-Rank RNN Language Model*, [arXiv:1711.03953](https://arxiv.org/abs/1711.03953)
-- Brody, Alon and Yahav (2023), *On the Expressivity Role of LayerNorm in Transformers' Attention*, [arXiv:2305.02582](https://arxiv.org/abs/2305.02582)
+We study in this repository how much of the prediction error of a narrow transformer trained on a hidden Markov process is forced by the geometry of its output head, and how much is due to the layers before it. Recent work has shown that transformers trained on the Mess3 process represent the belief states of the process linearly in their residual stream, and that this representation is lost when the width of the residual stream is reduced from four to three. Whether this failure is caused by storage, computation or optimization has remained open. In the first step, we characterize the set of next-token predictions that a head consisting of a final LayerNorm and an unembedding can produce. For width three this set is a closed curve described by five numbers, while for width four or more it contains every optimal prediction of Mess3. In the second step, we compute the readout-limited optimum, the smallest excess loss that any width-three head allows, by optimizing over all such curves with every prefix placed at its best point. No trained model is needed for this computation. We then split the excess loss of each trained width-three model into three terms: the readout limit, the extra loss of the model's own curve, and the extra loss from placing prefixes badly on that curve. Numerical experiments with 25 trained models show that the readout limit is 1.046% of the optimal loss, that it accounts for about one third of the median width-three excess loss, and that the remaining loss and the large spread between random seeds lie mainly in the placement of prefixes on the curve.
 
-## Summary of experiments and results
+**Keywords:** belief states, hidden Markov models, transformers, residual stream width, LayerNorm, readout limit, interpretability
 
-I propose two linked pieces of work on a single Mess3 process:
+## 1 Introduction
 
-1. Compute the theoretically possible lowest loss that any model with a width-3 output head could reach, and split each trained model's excess loss into 3 components:
-   1. the mathematical limit
-   2. the shape of the head
-   3. the placement of inputs
-2. Decode the belief through the model's own output head, with no fitted probe, and prove a bound that ties the error of this decode to the excess loss. Compare with the linear probe at every width.
-
-## Part A: The best a width-3 head allows
-
-**Claim (shape of the reachable predictions — still to be verified).**
-With an ideal LayerNorm (its small constant $\epsilon_{\mathrm{LN}}$ set to 0),
+Let $`\mathcal{S} = \{0, 1, 2\}`$ be the set of hidden states and $`\mathcal{A} = \{A, B, C\}`$ the set of tokens of the Mess3 process [8]. For parameters $`x \in (0, 1/3)`$ and $`\alpha \in (1/3, 1)`$, set $`y = 1 - 2x`$ and $`\beta_{\mathrm{M}} = (1 - \alpha)/2`$. The process is defined by the labelled transition matrices
 
 ```math
-\mathrm{LN}(a) = \gamma \odot \frac{a - \bar a\,\mathbf{1}}{s(a)} + \beta,
+T^{(k)}_{ij} = \Pr(\text{emit token } k \text{ and move to state } j \mid \text{state } i)
+= \bigl(y \text{ if } i = j, \text{ else } x\bigr)\,\bigl(\alpha \text{ if } j = k, \text{ else } \beta_{\mathrm{M}}\bigr), \tag{1.1}
 ```
 
-where $\bar a$ is the mean and $s(a)$ the standard deviation of the coordinates of $a$. The normalised vector has mean zero and length $\sqrt{d}$, so it lies on a sphere $S^{d-2}$. The logits are therefore an affine image of that sphere.
-
-- $d = 3$: the sphere is a circle. After removing the mean of the logits (which softmax ignores), the reachable logits form a closed curve $\ell(\theta) = m + g\cos\theta + h\sin\theta$, with $m, g, h$ in the 2-dimensional plane of mean-zero vectors. That is an ellipse described by 5 numbers.
-- $d \ge 4$: a linear image of $S^{d-2}$ in the plane is a *filled* ellipse. Mess3's optimal logits are bounded (every optimal probability is at least $b$), so all of them are reachable.
-- $d = 2$: the sphere is two points, so the head can output only two different predictions.
-
-### Working through the claim
-
-Notation used below:
-
-- $d$ is the residual stream width and $a \in \mathbb{R}^d$ is the final residual stream vector.
-- $\mathbf{1}$ is the vector of all ones (of whatever length the context needs).
-- $W_U$ is the unembedding matrix, written as a $3 \times d$ matrix so that the logits are $z = W_U \mathrm{LN}(a) + b_U$. (TransformerLens stores its transpose, a $d \times 3$ matrix, and computes `LN(a) @ W_U + b_U`. It is the same map.)
-- The head is: final LayerNorm, then unembedding, then softmax.
-
-#### Step 1: the mean and standard deviation used by LayerNorm
-
-For $a = (a_1, \dots, a_d)$, LayerNorm uses
+for $`i, j \in \mathcal{S}`$ and $`k \in \mathcal{A}`$, identified with $`\{0, 1, 2\}`$. An observer who sees the tokens $`s_1, \dots, s_t`$ but not the hidden states holds a belief $`\eta_t`$, the probability distribution over the hidden states given the tokens seen so far. Starting from the stationary distribution $`\eta_0`$, the belief is updated by
 
 ```math
-\bar a = \frac{1}{d}\sum_{i=1}^{d} a_i,
-\qquad
-s(a) = \sqrt{\frac{1}{d}\sum_{i=1}^{d}\left(a_i - \bar a\right)^2}.
+\eta_t = \frac{\eta_{t-1} T^{(s_t)}}{\eta_{t-1} T^{(s_t)} \mathbf{1}}, \qquad t = 1, 2, \dots \tag{1.2}
 ```
 
-LayerNorm divides by $d$ (the population standard deviation, as in PyTorch and TransformerLens), not by $d - 1$ (the sample standard deviation). Since $\sum_{i}(a_i - \bar a)^2 = \lVert a - \bar a \mathbf{1} \rVert_2^2$,
+The beliefs of Mess3 form a fractal subset of the probability triangle [6, 8]. The optimal prediction of the next token after a prefix $`s = (s_1, \dots, s_t)`$ is
 
 ```math
-s(a) = \sqrt{\frac{1}{d}\,\lVert a - \bar a\mathbf{1}\rVert_2^2} = \frac{\lVert a - \bar a\mathbf{1}\rVert_2}{\sqrt{d}}.
+p^{\ast}_s = \eta_t N, \qquad N_{ik} = \sum_{j} T^{(k)}_{ij} = \Pr(\text{next token } k \mid \text{state } i). \tag{1.3}
 ```
 
-In the real model the denominator is $\sqrt{s(a)^2 + \epsilon_{\mathrm{LN}}}$ with $\epsilon_{\mathrm{LN}} = 10^{-5}$. The claim sets $\epsilon_{\mathrm{LN}} = 0$ ("ideal LayerNorm"). The loophole check in the procedure tests whether this matters for a trained model.
-
-Define the normalised vector
+We consider a transformer with residual stream width $`d`$ that reads contexts of 10 tokens and is trained to predict the next token. At each position the model has seen a prefix $`s`$ of length $`t \in \{1, \dots, 10\}`$ and outputs a prediction $`q_s`$. Its expected loss exceeds the optimal loss $`H^{\ast}`$ by
 
 ```math
-u = \frac{a - \bar a\mathbf{1}}{s(a)}, \qquad \text{so that} \qquad \mathrm{LN}(a) = \gamma \odot u + \beta .
+\varepsilon = \sum_{s} w(s)\, \mathrm{KL}\bigl(p^{\ast}_s \,\big\|\, q_s\bigr), \qquad w(s) = \frac{\Pr(s)}{10}, \tag{1.4}
 ```
 
-This needs $s(a) \neq 0$, that is, the coordinates of $a$ are not all equal.
+where the sum runs over the $`3 + 3^2 + \dots + 3^{10} = 88{,}572`$ distinct prefixes and the weights $`w`$ sum to one. We call $`\varepsilon`$ the excess loss. In this repository, we are interested in the following question.
 
-#### Step 2: the normalised vector has mean zero
+> **Question:** *For a trained transformer of width $`d = 3`$, how much of the excess loss $`\varepsilon`$ is forced by the output head, and where does the remainder come from?*
+
+Shai et al. [8] showed that transformers trained on Mess3 represent the belief $`\eta_t`$ linearly in their residual stream, so that a linear probe [1, 4] recovers the fractal geometry of the beliefs. Wright ([squeezing-belief-geometries](https://github.com/KyleJWright/squeezing-belief-geometries), 2026) [9] reproduced this result and reduced the width of the residual stream from 64 to 2. The linear probe recovers the belief geometry down to width 4 and fails at width 3. Wright lists two limitations of this result.
+
+1. **Storage, computation or optimization.** A failure at width 3 could come from storage (the representation does not fit), from computation (the narrow layers cannot compute it) or from optimization (training does not find it). The large spread between seeds at width 3 suggests that optimization plays a part. A readout argument explains the threshold between widths 3 and 4 but does not exclude the other two causes.
+2. **Linear probes only.** At small widths a belief may still be present but encoded nonlinearly, and a linear probe would miss it. This matters for the link to superposition, which concerns features that can be recovered despite interference.
+
+Neither limitation can be resolved by the linear probe or by the excess loss alone. The probe measures what is decodable from the residual stream but not why the rest is missing, and the excess loss does not say where in the model it arises.
+
+The output head of a transformer limits what it can predict. For language models, the rank of the unembedding restricts the set of reachable distributions, which is known as the softmax bottleneck [10]. LayerNorm [2] adds a second, geometric restriction: it removes the mean and the length of the residual vector, so that its output lies on a sphere [3]. For the small vocabularies and widths studied here, these two restrictions together make the set of reachable predictions explicit. To our knowledge, the smallest excess loss that this set allows on Mess3 has not been computed, and the excess loss of trained narrow models has not been split into a part forced by the head and a part caused by the earlier layers.
+
+In this repository, we propose a two-step analysis that requires no fitted probe. In the first step, we show that the predictions reachable by a width-3 head form a closed curve in the space of logits, described by five numbers, while for width 4 or more they contain every optimal prediction of Mess3. In the second step, we compute the readout-limited optimum $`\varepsilon^{\ast}_3`$, the excess loss of an imaginary width-3 model whose head has the best possible curve and whose earlier layers place every prefix at its best point on that curve. This number depends only on the process and is obtained by exact enumeration of the prefixes, without training any model. Comparing it with the excess loss of trained models splits their loss into three terms: the limit itself, the extra loss because a model's head has a worse curve than the best one, and the extra loss because the earlier layers place prefixes badly on the model's own curve. This addresses the first limitation (Part A). The second limitation is addressed by decoding the belief through the model's own head, without a fitted probe (Part B, future work; see Section 4).
+
+The remainder of this README is organized as follows. In Section 2, we characterize the predictions reachable by a narrow head and define the readout-limited optimum and the three-way split. Section 3 states the hypotheses we test, describes the experimental configuration and presents the numerical results. Conclusions are drawn in Section 4, and Section 5 explains how to reproduce the results.
+
+## 2 The predictions a narrow head can reach
+
+In this section, we characterize the set of next-token predictions that the output head of a width-$`d`$ transformer can produce. The head consists of the final LayerNorm, the unembedding and the softmax. For $`a \in \mathbb{R}^d`$, the final residual stream vector at one position, LayerNorm computes
 
 ```math
-\sum_{i=1}^{d} u_i
-= \frac{1}{s(a)} \sum_{i=1}^{d} \left(a_i - \bar a\right)
-= \frac{1}{s(a)} \left( \sum_{i=1}^{d} a_i - d\,\bar a \right)
-= \frac{1}{s(a)} \left( d\,\bar a - d\,\bar a \right)
-= 0 .
+\mathrm{LN}(a) = \gamma \odot \frac{a - \bar a \mathbf{1}}{\sqrt{s(a)^2 + \epsilon_{\mathrm{LN}}}} + \beta, \qquad
+\bar a = \frac{1}{d}\sum_{i=1}^{d} a_i, \qquad
+s(a) = \Bigl(\frac{1}{d}\sum_{i=1}^{d}(a_i - \bar a)^2\Bigr)^{1/2}, \tag{2.1}
 ```
 
-The third equality uses $\sum_i a_i = d \bar a$, which is the definition of $\bar a$.
+where $`\gamma, \beta \in \mathbb{R}^d`$ are learned and $`\epsilon_{\mathrm{LN}} = 10^{-5}`$ is a small constant. Note that $`s(a)`$ divides by $`d`$, as in PyTorch and TransformerLens, and not by $`d - 1`$. The logits are $`z = W_U \mathrm{LN}(a) + b_U \in \mathbb{R}^3`$, where we write $`W_U`$ as a $`3 \times d`$ matrix (TransformerLens stores its transpose and computes `LN(a) @ W_U + b_U`), and the prediction is $`q = \mathrm{softmax}(z)`$. We say that LayerNorm is *ideal* if $`\epsilon_{\mathrm{LN}} = 0`$. Throughout, $`H_n = \{v \in \mathbb{R}^n : v_1 + \dots + v_n = 0\}`$ denotes the mean-zero subspace of $`\mathbb{R}^n`$, and $`\mathbf{1}`$ denotes the vector of all ones.
 
-#### Step 3: the normalised vector has length $\sqrt{d}$
-
-Using Step 1,
+Since $`\mathrm{softmax}(z + t\mathbf{1})_k = e^{t} e^{z_k} / (e^{t} \sum_j e^{z_j}) = \mathrm{softmax}(z)_k`$ for every $`t \in \mathbb{R}`$, the prediction depends on $`z`$ only through its mean-zero part
 
 ```math
-\lVert u \rVert_2
-= \frac{\lVert a - \bar a\mathbf{1}\rVert_2}{s(a)}
-= \frac{\lVert a - \bar a\mathbf{1}\rVert_2}{\lVert a - \bar a\mathbf{1}\rVert_2 / \sqrt{d}}
-= \sqrt{d} .
+\ell = P z, \qquad P = I - \tfrac{1}{3}\mathbf{1}\mathbf{1}^{\top}, \tag{2.2}
 ```
 
-The length of $a - \bar a\mathbf{1}$ cancels, so every $a$ gives the same length.
+which lies in the plane $`H_3`$ of token space. The next theorem describes the set of mean-zero logits a head can reach.
 
-**Worked example** ($`d = 2`$, $`a = (2, 4)`$):
+**Theorem 2.1.** *Assume that LayerNorm is ideal and let $`u = (a - \bar a\mathbf{1})/s(a)`$ for $`a \in \mathbb{R}^d`$ with $`s(a) \neq 0`$. Then $`u \in H_d`$ and $`\lVert u \rVert_2 = \sqrt{d}`$, so $`u`$ lies on a sphere $`S^{d-2}`$ of radius $`\sqrt{d}`$ in $`H_d`$, and every point of this sphere is attained. Consequently, the reachable mean-zero logits form an affine image of $`S^{d-2}`$ in $`H_3`$. In particular:*
+
+1. *for $`d = 3`$, the reachable mean-zero logits form the closed curve*
+   ```math
+   \ell(\theta) = m + g\cos\theta + h\sin\theta, \qquad \theta \in [0, 2\pi), \tag{2.3}
+   ```
+   *with $`m, g, h \in H_3`$ determined by $`(\gamma, \beta, W_U, b_U)`$. This curve is an ellipse, possibly degenerate, and it is described by five numbers;*
+2. *for $`d \ge 4`$, if the linear part of the head has rank two on $`H_d`$, the reachable mean-zero logits form a filled ellipse;*
+3. *for $`d = 2`$, the head can produce only two different predictions.*
+
+*Proof.* Since $`\sum_i (a_i - \bar a) = \sum_i a_i - d\bar a = 0`$, we have $`u \in H_d`$. Since $`\sum_i (a_i - \bar a)^2 = \lVert a - \bar a\mathbf{1} \rVert_2^2`$, we have $`s(a) = \lVert a - \bar a\mathbf{1} \rVert_2 / \sqrt{d}`$, and therefore
 
 ```math
-\bar a = \tfrac{1}{2}(2 + 4) = 3, \qquad
-a - \bar a\mathbf{1} = (-1, 1), \qquad
-\lVert a - \bar a\mathbf{1}\rVert_2 = \sqrt{2}, \qquad
-s(a) = \frac{\sqrt{2}}{\sqrt{2}} = 1 ,
+\lVert u \rVert_2 = \frac{\lVert a - \bar a\mathbf{1}\rVert_2}{s(a)} = \frac{\lVert a - \bar a\mathbf{1}\rVert_2}{\lVert a - \bar a\mathbf{1}\rVert_2 / \sqrt{d}} = \sqrt{d}.
 ```
+
+The set $`H_d`$ is cut out by one linear equation, so it has dimension $`d - 1`$, and the sphere of radius $`\sqrt{d}`$ in it is $`(d-2)`$-dimensional. For any $`v \in H_d`$ with $`\lVert v \rVert_2 = \sqrt{d}`$, the choice $`a = v`$ gives $`\bar a = 0`$ and $`s(a) = 1`$, hence $`u = v`$. Writing $`\gamma \odot u = \mathrm{diag}(\gamma) u`$ and using (2.1) and (2.2), we obtain
 
 ```math
-u = (-1, 1), \qquad u_1 + u_2 = 0, \qquad \lVert u \rVert_2 = \sqrt{1 + 1} = \sqrt{2} = \sqrt{d} .
+\ell = L u + m, \qquad L = P\, W_U \operatorname{diag}(\gamma), \qquad m = P\,(W_U \beta + b_U), \tag{2.4}
 ```
 
-With the sample standard deviation (dividing by $d - 1$) the same steps would give length $\sqrt{d - 1}$, which is not what LayerNorm does.
+which is affine in $`u`$.
 
-**Mean and length are thrown away.** Adding the same number $t$ to every coordinate changes only $\bar a$, and multiplying $a$ by $\lambda > 0$ changes only $s(a)$:
+(i) For $`d = 3`$, let $`e_1 = (1, -1, 0)/\sqrt{2}`$ and $`e_2 = (1, 1, -2)/\sqrt{6}`$, an orthonormal basis of $`H_3`$. Every point of the circle is $`u(\theta) = \sqrt{3}(\cos\theta\, e_1 + \sin\theta\, e_2)`$, and (2.4) gives (2.3) with $`g = \sqrt{3}\, L e_1`$ and $`h = \sqrt{3}\, L e_2`$. The curve is the image of the unit circle under the linear map $`(c_1, c_2) \mapsto c_1 g + c_2 h`$, shifted by $`m`$, which is an ellipse. The vectors $`m, g, h \in H_3`$ take six numbers. Replacing $`\theta`$ by $`\theta + \varphi`$ and using the addition formulas for cosine and sine gives
 
 ```math
-u(a + t\mathbf{1}) = u(a), \qquad u(\lambda a) = u(a) .
+m + g\cos(\theta + \varphi) + h\sin(\theta + \varphi) = m + g'\cos\theta + h'\sin\theta, \qquad
+g' = g\cos\varphi + h\sin\varphi, \quad h' = -g\sin\varphi + h\cos\varphi .
 ```
 
-For example $a = (1, 2, 6)$, $a = (101, 102, 106)$ and $a = (2, 4, 12)$ all give the same $u$.
+Since $`\theta + \varphi`$ runs over all angles as $`\theta`$ does, a one-parameter family of pairs $`(g, h)`$ describes the same curve, and five numbers remain. This agrees with the usual description of an ellipse in the plane by its centre (two numbers), its two axis lengths and its rotation angle.
 
-#### Step 4: why the normalised vector lies on a sphere $S^{d-2}$
+(ii) Let $`d \ge 4`$ and let $`B \subset H_d`$ be the closed ball of radius $`\sqrt{d}`$, so that the sphere is $`S = \partial B`$. Since $`L`$ maps $`H_d`$ onto $`H_3`$, the set $`L(B)`$ is a filled ellipse. Clearly $`L(S) \subseteq L(B)`$. Conversely, let $`y = Lv`$ with $`v \in B`$. By the rank-nullity theorem, the kernel of $`L`$ on $`H_d`$ has dimension $`(d - 1) - 2 = d - 3 \ge 1`$, so there is $`k \neq 0`$ with $`Lk = 0`$. The function $`f(t) = \lVert v + tk \rVert_2^2`$ is continuous with $`f(0) \le d`$ and $`f(t) \to \infty`$ as $`t \to \infty`$, so by the intermediate value theorem $`f(t^{\ast}) = d`$ for some $`t^{\ast} \ge 0`$. Then $`v + t^{\ast}k \in S`$ and $`L(v + t^{\ast}k) = y`$. Hence $`L(S) = L(B)`$.
 
-Let
+(iii) For $`d = 2`$, $`H_2`$ is the line of vectors $`(v, -v)`$, and $`\lVert u \rVert_2 = \sqrt{2}`$ gives $`u = (1, -1)`$ or $`u = (-1, 1)`$, so the head produces at most two different logit vectors. ∎
 
-```math
-H_d = \left\{ v \in \mathbb{R}^d : v_1 + v_2 + \dots + v_d = 0 \right\}
-```
+For $`d = 3`$ the argument in (ii) fails, because a rank-two map $`L`$ on the two-dimensional space $`H_3`$ has a trivial kernel, so the circle remains a loop. The filling-in at $`d \ge 4`$ happens when the mean of the logits is removed: the image of the sphere in $`\mathbb{R}^3`$ is a hollow ellipsoid, and projecting it onto the plane $`H_3`$ along the direction $`\mathbf{1}`$, which softmax ignores, gives a solid ellipse, in the same way as the shadow of a hollow ball is a solid disc. Table 1 follows a residual vector through the head.
 
-be the mean-zero subspace of $\mathbb{R}^d$. It is cut out by one linear equation, so it has dimension $d - 1$: it is a copy of $\mathbb{R}^{d-1}$ sitting inside $\mathbb{R}^d$.
-
-- By Step 2, $u \in H_d$.
-- By Step 3, $\lVert u \rVert_2 = \sqrt{d}$.
-
-So $u$ lies on the sphere of radius $\sqrt{d}$ inside the $(d-1)$-dimensional space $H_d$. A sphere inside $\mathbb{R}^{d-1}$ is a $(d-2)$-dimensional surface, written $S^{d-2}$.
-
-| $d$ | $H_d$ | the sphere $S^{d-2}$ of radius $\sqrt{d}$ |
-|---|---|---|
-| 2 | a line in $\mathbb{R}^2$ | 2 points |
-| 3 | a plane in $\mathbb{R}^3$ | a circle, radius $\sqrt{3}$ |
-| 4 | a 3-dimensional slice of $\mathbb{R}^4$ | an ordinary sphere $S^2$, radius 2 |
-
-**Every point of the sphere is reached.** Take any $v \in H_d$ with $\lVert v \rVert_2 = \sqrt{d}$ and feed in $a = v$. Then $\bar a = 0$ and $s(a) = \lVert v \rVert_2 / \sqrt{d} = 1$, so $u = v$. So the set of possible $u$ is exactly the sphere, not just part of it.
-
-#### Step 5: the logits are an affine image of the sphere
-
-Write $\gamma \odot u = \mathrm{diag}(\gamma) u$, where $\mathrm{diag}(\gamma)$ is the $d \times d$ matrix with $\gamma$ on its diagonal. Then
-
-```math
-z = W_U \mathrm{LN}(a) + b_U
-= W_U\left(\mathrm{diag}(\gamma)\, u + \beta\right) + b_U
-= \underbrace{W_U \mathrm{diag}(\gamma)}_{A \;(3 \times d)}\, u + \underbrace{W_U \beta + b_U}_{z_0 \;\in\; \mathbb{R}^3} .
-```
-
-A map of the form $u \mapsto A u + z_0$ is called **affine** (linear, plus a fixed shift). So the set of reachable logits is an affine image of the sphere.
-
-**Softmax ignores the mean of the logits.** For any number $t$,
-
-```math
-\mathrm{softmax}(z + t\mathbf{1})_k
-= \frac{e^{z_k + t}}{\sum_{j} e^{z_j + t}}
-= \frac{e^{t}\, e^{z_k}}{e^{t} \sum_{j} e^{z_j}}
-= \mathrm{softmax}(z)_k .
-```
-
-So we may replace $z$ by its mean-zero version
-
-```math
-\ell = z - \bar z\mathbf{1} = P z, \qquad P = I - \tfrac{1}{3}\mathbf{1}\mathbf{1}^{\top},
-```
-
-without changing the prediction: $\mathrm{softmax}(\ell) = \mathrm{softmax}(z) = q$. The matrix $P$ subtracts the mean, so $\ell$ lies in $H_3$, the plane $\ell_A + \ell_B + \ell_C = 0$ of token space. Putting the steps together,
-
-```math
-\ell = P A\, u + P z_0 ,
-```
-
-which is again affine in $u$. Note that there are two different "mean-zero" spaces: $H_d$ in the residual stream (where $u$ lives) and $H_3$ in token space (where $\ell$ lives). They have the same dimension only when $d = 3$, by coincidence, because Mess3 has 3 tokens.
-
-#### Step 6: $d = 3$ gives the closed curve $\ell(\theta)$
-
-Here $H_3$ (in the residual stream) is a plane. Pick two perpendicular unit vectors in it, for example
-
-```math
-e_1 = \tfrac{1}{\sqrt{2}}(1, -1, 0), \qquad e_2 = \tfrac{1}{\sqrt{6}}(1, 1, -2) .
-```
-
-Check: each has coordinates summing to 0, each has length 1, and $e_1 \cdot e_2 = \tfrac{1}{\sqrt{12}}(1 - 1 + 0) = 0$.
-
-Every point on the circle of radius $\sqrt{3}$ in this plane can be written with one angle $\theta$:
-
-```math
-u(\theta) = \sqrt{3}\left(\cos\theta\; e_1 + \sin\theta\; e_2\right),
-\qquad
-\lVert u(\theta) \rVert_2^2 = 3\left(\cos^2\theta + \sin^2\theta\right) = 3 .
-```
-
-So each residual vector $a$ gives exactly one angle $\theta$, and $\theta$ is all the head ever sees. Now follow $u(\theta)$ through the head.
-
-Scale and shift (still in the residual stream):
-
-```math
-\mathrm{LN}(a) = \gamma \odot u(\theta) + \beta
-= \sqrt{3}\cos\theta\,(\gamma \odot e_1) + \sqrt{3}\sin\theta\,(\gamma \odot e_2) + \beta .
-```
-
-Unembed (now in token space):
-
-```math
-z(\theta) = W_U \mathrm{LN}(a) + b_U
-= \cos\theta\;\sqrt{3}\, W_U(\gamma \odot e_1) + \sin\theta\;\sqrt{3}\, W_U(\gamma \odot e_2) + \left(W_U\beta + b_U\right) .
-```
-
-Remove the mean (multiply by $P$):
-
-```math
-\ell(\theta) = P z(\theta) = m + g\cos\theta + h\sin\theta,
-```
-
-```math
-m = P\left(W_U \beta + b_U\right), \qquad
-g = \sqrt{3}\, P\, W_U(\gamma \odot e_1), \qquad
-h = \sqrt{3}\, P\, W_U(\gamma \odot e_2) .
-```
-
-Because each is multiplied by $P$, the vectors $m$, $g$ and $h$ all lie in the mean-zero plane of token space. They depend only on the head's weights $(\gamma, \beta, W_U, b_U)$, not on the prefix.
-
-**Why this is an ellipse.** Write $M$ for the $3 \times 2$ matrix whose columns are $g$ and $h$, the map that sends $(c_1, c_2)$ to $c_1 g + c_2 h$. Then
-
-```math
-\ell(\theta) - m = M \begin{pmatrix} \cos\theta \\ \sin\theta \end{pmatrix},
-```
-
-so the curve is the unit circle sent through the linear map $M$ and then shifted by $m$. A linear map sends a circle to an ellipse (stretched and rotated); if $g$ and $h$ are parallel it is squashed flat into a line segment, and if both are zero it is a single point.
-
-| Step | Formula | Space | Shape when $`d = 3`$ |
+| Step | Formula | Shape when $`d = 3`$ | Shape when $`d = 4`$ |
 |---|---|---|---|
-| Final residual stream | $a$ | $\mathbb{R}^3$ (residual stream) | anything |
-| Normalise | $u = (a - \bar a\mathbf{1})/s(a)$ | plane $H_3$ of the residual stream | circle, radius $\sqrt{3}$ |
-| Scale and shift | $\mathrm{LN}(a) = \gamma \odot u + \beta$ | $\mathbb{R}^3$ (residual stream) | ellipse |
-| Unembed | $z = W_U \mathrm{LN}(a) + b_U$ | $\mathbb{R}^3$ (token space, one logit per token) | ellipse |
-| Remove the mean | $\ell = z - \bar z\mathbf{1}$ | mean-zero plane of token space | ellipse $\ell(\theta)$ |
-| Softmax | $q = \mathrm{softmax}(\ell)$ | probability triangle | closed loop |
+| Final residual stream | $`a \in \mathbb{R}^d`$ | anything | anything |
+| Normalize | $`u = (a - \bar a\mathbf{1})/s(a)`$ | circle in $`H_3`$, radius $`\sqrt{3}`$ | sphere $`S^2`$ in $`H_4`$, radius 2 |
+| Scale and shift | $`\mathrm{LN}(a) = \gamma \odot u + \beta`$ | ellipse in $`\mathbb{R}^3`$ | ellipsoid surface in $`\mathbb{R}^4`$ |
+| Unembed | $`z = W_U \mathrm{LN}(a) + b_U`$ | ellipse in $`\mathbb{R}^3`$ | ellipsoid surface in $`\mathbb{R}^3`$ |
+| Remove the mean | $`\ell = P z`$ | ellipse $`\ell(\theta)`$ in $`H_3`$ | filled ellipse in $`H_3`$ |
+| Softmax | $`q = \mathrm{softmax}(\ell)`$ | closed loop | filled region |
 
-#### Step 7: why the ellipse is described by 5 numbers
+*Table 1: The image of the head at each step, for widths 3 and 4. The residual stream and token space are different spaces; they have the same dimension at $`d = 3`$ only because Mess3 has three tokens.*
 
-$\cos\theta$ and $\sin\theta$ are not parameters: $\theta$ is the position on the curve, and each prefix gets its own $\theta$. The head is described by $m$, $g$ and $h$. Each is a vector in a 2-dimensional plane, so each takes 2 numbers: **6 numbers** in total. One of them is redundant.
+**Remark.** Consider $`d = 2`$ and $`a = (2, 4)`$. Then $`\bar a = 3`$, $`a - \bar a\mathbf{1} = (-1, 1)`$, $`s(a) = \sqrt{2}/\sqrt{2} = 1`$ and $`u = (-1, 1)`$, which has mean zero and length $`\sqrt{2} = \sqrt{d}`$. With the sample standard deviation, dividing by $`d - 1`$, the same steps would give length $`\sqrt{d - 1}`$, which is not what LayerNorm computes. Moreover, $`u(a + t\mathbf{1}) = u(a)`$ and $`u(\lambda a) = u(a)`$ for every $`t \in \mathbb{R}`$ and $`\lambda > 0`$, so $`a = (1, 2, 6)`$, $`(101, 102, 106)`$ and $`(2, 4, 12)`$ give the same $`u`$: the mean and the length of the residual vector are discarded.
 
-Replace $\theta$ by $\theta + \varphi$ for a fixed angle $\varphi$. Using
+The next lemma shows that, for $`d \ge 4`$, the filled ellipse can contain every optimal prediction of Mess3.
 
-```math
-\cos(\theta + \varphi) = \cos\theta\cos\varphi - \sin\theta\sin\varphi,
-\qquad
-\sin(\theta + \varphi) = \sin\theta\cos\varphi + \cos\theta\sin\varphi,
-```
-
-we get
+**Lemma 2.2.** *The matrix $`N`$ in (1.3) satisfies $`N = c\, I + b\, \mathbf{1}\mathbf{1}^{\top}`$ with*
 
 ```math
-\begin{aligned}
-m + g\cos(\theta + \varphi) + h\sin(\theta + \varphi)
-&= m + g\cos\theta\cos\varphi - g\sin\theta\sin\varphi + h\sin\theta\cos\varphi + h\cos\theta\sin\varphi \\
-&= m + \left(g\cos\varphi + h\sin\varphi\right)\cos\theta + \left(-g\sin\varphi + h\cos\varphi\right)\sin\theta \\
-&= m + g'\cos\theta + h'\sin\theta,
-\end{aligned}
+c = (1 - 3x)\Bigl(\alpha - \frac{1 - \alpha}{2}\Bigr), \qquad b = \frac{1 - c}{3}. \tag{2.5}
 ```
 
-with
+*Consequently, $`b \le p^{\ast}_{s,k} \le c + b`$ for every prefix $`s`$ and token $`k`$, and the mean-zero optimal logits $`\ell^{\ast}_s = \log p^{\ast}_s - \overline{\log p^{\ast}_s}\,\mathbf{1}`$ satisfy $`|\ell^{\ast}_{s,k}| \le \log\bigl((c + b)/b\bigr)`$.*
+
+*Proof.* Summing (1.1) over the next state $`j`$ gives the two cases
 
 ```math
-g' = g\cos\varphi + h\sin\varphi, \qquad h' = -g\sin\varphi + h\cos\varphi .
+N_{ii} = y\alpha + 2x\beta_{\mathrm{M}}, \qquad N_{ik} = y\beta_{\mathrm{M}} + x\alpha + x\beta_{\mathrm{M}} \quad (k \neq i).
 ```
 
-As $\theta$ runs over all angles, so does $\theta + \varphi$. So $(m, g, h)$ and $(m, g', h')$ trace out exactly the same set of points: we have only moved the place where $\theta = 0$ sits. A whole one-parameter family of $(g, h)$ pairs (one for each $\varphi$) gives the same ellipse, which leaves $6 - 1 = 5$ numbers that describe its shape.
-
-Check against the usual description of an ellipse in the plane: centre (2 numbers) + two axis lengths (2 numbers) + rotation angle (1 number) = 5.
-
-#### Step 8: $d \ge 4$ gives a filled ellipse
-
-Take $d = 4$ first. By Step 4, $u$ lies on a sphere $S^2$ of radius 2 inside the 3-dimensional slice $H_4$ of $\mathbb{R}^4$.
-
-| Step | Formula | Space | Shape when $`d = 4`$ |
-|---|---|---|---|
-| Final residual stream | $a$ | $\mathbb{R}^4$ (residual stream) | anything |
-| Normalise | $u = (a - \bar a\mathbf{1})/s(a)$ | 3-dimensional slice $H_4$ of $\mathbb{R}^4$ | sphere $S^2$, radius 2 |
-| Scale and shift | $\mathrm{LN}(a) = \gamma \odot u + \beta$ | $\mathbb{R}^4$ (residual stream) | ellipsoid surface (hollow) |
-| Unembed | $z = W_U \mathrm{LN}(a) + b_U$ | $\mathbb{R}^3$ (token space) | ellipsoid surface (hollow) |
-| Remove the mean | $\ell = z - \bar z\mathbf{1}$ | mean-zero plane of token space | **filled** ellipse |
-| Softmax | $q = \mathrm{softmax}(\ell)$ | probability triangle | filled region |
-
-The filling-in happens when the mean is removed: a hollow shell in $\mathbb{R}^3$ is squashed flat onto a plane, like the shadow of a hollow ball, which is a solid disc. The squashed direction, $\mathbf{1} = (1, 1, 1)$, is exactly the direction softmax ignores.
-
-**Proof that the image is filled.** By Step 5, $\ell = L u + m$ with $L = P A$ restricted to $H_d$, a linear map from the $(d-1)$-dimensional space $H_d$ to the 2-dimensional mean-zero plane of token space. Let
+For the own token, the state either stays and emits its own token, or moves to one of the two other states, which emit a token that is not theirs. For another token, the state either stays and emits $`k`$, moves to $`k`$ and emits its own token, or moves to the third state and emits $`k`$. Hence
 
 ```math
-S = \left\{ u \in H_d : \lVert u \rVert_2 = \sqrt{d} \right\} \;(\text{the sphere}), \qquad
-B = \left\{ u \in H_d : \lVert u \rVert_2 \le \sqrt{d} \right\} \;(\text{the solid ball}).
+N_{ii} - N_{ik} = y(\alpha - \beta_{\mathrm{M}}) - x(\alpha - \beta_{\mathrm{M}}) = (y - x)(\alpha - \beta_{\mathrm{M}}) = c,
 ```
 
-Assume $L$ has rank 2, i.e. it reaches the whole plane (a non-degenerate head; a trained head could be degenerate, but the best possible head need not be). A linear map onto the plane sends the solid ball $B$ to a filled ellipse $L(B)$. We show the sphere alone already gives the whole filled ellipse: $L(S) = L(B)$.
-
-1. $L(S) \subseteq L(B)$, because $S \subseteq B$.
-2. For the other direction, take any point $y \in L(B)$, so $y = L v$ for some $v \in B$, i.e. $\lVert v \rVert_2 \le \sqrt{d}$.
-3. By rank-nullity, the kernel of $L$ has dimension $(d - 1) - 2 = d - 3$. For $d \ge 4$ this is at least 1, so there is a vector $k \neq 0$ in $H_d$ with $L k = 0$.
-4. Every point on the line $v + t k$ maps to the same point: $L(v + t k) = L v + t L k = y$.
-5. Let $f(t) = \lVert v + t k \rVert_2^2$. It is continuous, $f(0) = \lVert v \rVert_2^2 \le d$, and $f(t) \to \infty$ as $t \to \infty$ because $k \neq 0$.
-6. By the intermediate value theorem there is a $t^{\ast} \ge 0$ with $f(t^{\ast}) = d$. So $v + t^{\ast} k \in S$, and it maps to $y$.
-
-So $y \in L(S)$, and the reachable logits are the filled ellipse $m + L(B)$.
-
-For $d = 3$ the same argument fails at step 3: $H_3$ is 2-dimensional, so a rank-2 map $L$ has only the zero vector in its kernel and there is no line to slide along. The circle stays a loop.
-
-#### Step 9: why every optimal probability is at least $b$
-
-**Mess3.** With $x = 0.05$, $\alpha = 0.85$, $\beta_{\mathrm{M}} = (1 - \alpha)/2 = 0.075$ and $y = 1 - 2x = 0.9$ (writing $\beta_{\mathrm{M}}$ to avoid a clash with the LayerNorm shift $\beta$),
+and since each row of $`N`$ sums to one, $`(c + b) + 2b = 1`$. For a belief $`\eta`$ with nonnegative entries and $`\eta\mathbf{1} = 1`$,
 
 ```math
-T^{(k)}_{ij}
-= \Pr(\text{emit token } k \text{ and move to state } j \mid \text{state } i)
-= \underbrace{\left(y \text{ if } i = j, \text{ else } x\right)}_{\text{move from } i \text{ to } j}
-\cdot
-\underbrace{\left(\alpha \text{ if } j = k, \text{ else } \beta_{\mathrm{M}}\right)}_{\text{state } j \text{ emits token } k} .
+p^{\ast} = \eta\bigl(c\, I + b\, \mathbf{1}\mathbf{1}^{\top}\bigr) = c\,\eta + b\,(\eta\mathbf{1})\,\mathbf{1}^{\top} = c\,\eta + b\,\mathbf{1}^{\top},
 ```
 
-In words: the hidden state stays put with probability 0.9 or jumps to each of the other two states with probability 0.05, and the new state emits its own token with probability 0.85 and each other token with probability 0.075.
+so $`p^{\ast}_k = c\,\eta_k + b \in [b, c + b]`$. Each $`\log p^{\ast}_k`$ and their mean lie in $`[\log b, \log(c + b)]`$, and two numbers in the same interval differ by at most its length. ∎
 
-**The matrix $N$.** $N_{ik} = \Pr(\text{next token } k \mid \text{state } i) = \sum_{j} T^{(k)}_{ij}$ (sum over the state you move to). There are two cases.
+For $`(x, \alpha) = (0.05, 0.85)`$, (2.5) gives $`N_{ii} = 0.765 + 0.0075 = 0.7725`$, $`N_{ik} = 0.0675 + 0.0425 + 0.00375 = 0.11375`$, so $`c = 0.65875`$ and $`b = 0.11375`$. Every optimal probability therefore lies in $`[0.11375, 0.7725]`$, and every mean-zero optimal logit lies within $`\log(0.7725/0.11375) \approx 1.92`$ of zero. Over all 88,572 prefixes, the smallest optimal probability is 0.117, which agrees.
 
-Own token, $k = i$: either stay in $i$ and emit its own token, or move to one of the two other states and emit a token that is not theirs:
+**Corollary 2.3.** *For $`d \ge 4`$, there is a head whose reachable predictions contain $`p^{\ast}_s`$ for every prefix $`s`$.*
+
+*Proof.* By Lemma 2.2, all $`\ell^{\ast}_s`$ lie in a disc of radius $`R = \sqrt{3}\log((c + b)/b) \approx 3.32`$ in $`H_3`$. Choose a head with $`m = 0`$ and $`L`$ of rank two. Multiplying $`\gamma`$ by $`\lambda > 0`$ multiplies $`L`$ by $`\lambda`$, so for $`\lambda`$ large enough the filled ellipse $`L(B)`$ of Theorem 2.1(ii) contains this disc. ∎
+
+Boundedness is essential here: if some optimal probability could be arbitrarily close to zero, its logit would tend to $`-\infty`$, and no finite ellipse could contain it. Motivated by Theorem 2.1, we define the smallest excess loss that a width-3 head allows.
+
+**Definition 2.4 (Readout-limited optimum).**
 
 ```math
-N_{ii} = y\alpha + 2x\beta_{\mathrm{M}} = 0.9 \times 0.85 + 2 \times 0.05 \times 0.075 = 0.765 + 0.0075 = 0.7725 .
+\varepsilon^{\ast}_3 = \min_{m,\, g,\, h \,\in\, H_3} \; \sum_{s} w(s) \min_{\theta \in [0, 2\pi)} \mathrm{KL}\Bigl(p^{\ast}_s \,\Big\|\, \mathrm{softmax}\bigl(\ell(\theta)\bigr)\Bigr). \tag{2.6}
 ```
 
-Another token, $k \neq i$: stay in $i$ and emit $k$ (not $i$'s own); or move to $k$ and emit its own token; or move to the third state and emit $k$ (not its own):
+The quantity $`\varepsilon^{\ast}_3`$ is the excess loss of an imaginary width-3 model whose head has the best possible curve and whose earlier layers place every prefix at its best point on that curve. By Theorem 2.1(i), no width-3 model with an ideal LayerNorm has an excess loss below $`\varepsilon^{\ast}_3`$. Defining $`\varepsilon^{\ast}_d`$ in the same way for $`d \ge 4`$, Corollary 2.3 gives $`\varepsilon^{\ast}_d = 0`$.
+
+**Definition 2.5 (Three-way split).** For a trained width-3 model, let $`\ell_{\mathrm{model}}(\theta)`$ be the curve (2.3) of its own head and
 
 ```math
-N_{ik} = y\beta_{\mathrm{M}} + x\alpha + x\beta_{\mathrm{M}} = 0.0675 + 0.0425 + 0.00375 = 0.11375 .
+\varepsilon_{\mathrm{curve}} = \sum_{s} w(s) \min_{\theta \in [0, 2\pi)} \mathrm{KL}\Bigl(p^{\ast}_s \,\Big\|\, \mathrm{softmax}\bigl(\ell_{\mathrm{model}}(\theta)\bigr)\Bigr). \tag{2.7}
 ```
 
-So every off-diagonal entry is $b = 0.11375$ and every diagonal entry is $0.7725 = c + b$:
+The excess loss of the model is split as
 
 ```math
-N = c\, I + b\, \mathbf{1}\mathbf{1}^{\top}, \qquad c = 0.7725 - 0.11375 = 0.65875, \qquad b = 0.11375 .
+\varepsilon = \underbrace{\varepsilon^{\ast}_3}_{\text{limit}} + \underbrace{\bigl(\varepsilon_{\mathrm{curve}} - \varepsilon^{\ast}_3\bigr)}_{\text{curve term}} + \underbrace{\bigl(\varepsilon - \varepsilon_{\mathrm{curve}}\bigr)}_{\text{placement term}}. \tag{2.8}
 ```
 
-In general,
+**Proposition 2.6.** *If LayerNorm is ideal, then $`\varepsilon^{\ast}_3 \le \varepsilon_{\mathrm{curve}} \le \varepsilon`$, so all three terms in (2.8) are nonnegative.*
+
+*Proof.* The model's curve is one of the curves in the minimum (2.6), which gives $`\varepsilon^{\ast}_3 \le \varepsilon_{\mathrm{curve}}`$. By Theorem 2.1(i), each prediction $`q_s`$ of the model lies on its own curve, so $`\mathrm{KL}(p^{\ast}_s \Vert q_s)`$ is at least the minimum over $`\theta`$ in (2.7) for every $`s`$. Summing with the weights $`w(s)`$ gives $`\varepsilon_{\mathrm{curve}} \le \varepsilon`$. ∎
+
+The first term in (2.8) is a hard limit, a matter of storage at the readout. The second term is an optimization failure of the head. The third term mixes what the narrow layers can compute with what training finds, and the analysis in this repository cannot separate these two.
+
+**Remark.** With $`\epsilon_{\mathrm{LN}} > 0`$, the denominator in (2.1) exceeds $`s(a)`$, so the normalized vector has length below $`\sqrt{d}`$ and the model can reach points inside its curve. Proposition 2.6 may then fail. The size of this effect is controlled by the smallest value of $`s(a)`$ over all prefixes: if it is much larger than $`\sqrt{\epsilon_{\mathrm{LN}}} \approx 0.0032`$, the ideal-LayerNorm assumption holds to good accuracy. We check this for every trained model in Section 3.
+
+## 3 Numerical study
+
+In this section, we state the hypotheses we test, describe the experimental configuration, and present the readout-limited optimum and its comparison with 25 trained models.
+
+### 3.1 Hypotheses and what they would tell us
+
+We test the following hypotheses, which were fixed in a research plan before the full set of runs (a few preliminary test runs had been seen when the plan was written).
+
+**H1 (mathematics).** *$`\varepsilon^{\ast}_3 > 0`$, and $`\varepsilon^{\ast}_d = 0`$ for $`d \ge 4`$.* The second half is Corollary 2.3. The first half states that a width-3 head cannot represent Mess3 exactly, however well the earlier layers work. If it holds, part of Wright's width-3 failure is forced by the readout, and the size of $`\varepsilon^{\ast}_3`$ measures how large that part is. In this repository $`\varepsilon^{\ast}_3`$ is computed numerically; a proof that it is positive remains open.
+
+**H2 (open question).** *How much of the excess loss of trained width-3 models is the limit?* We measure this by the storage ratio
 
 ```math
-c = N_{ii} - N_{ik}
-= \left(y\alpha + 2x\beta_{\mathrm{M}}\right) - \left(y\beta_{\mathrm{M}} + x\alpha + x\beta_{\mathrm{M}}\right)
-= y(\alpha - \beta_{\mathrm{M}}) - x(\alpha - \beta_{\mathrm{M}})
-= (y - x)(\alpha - \beta_{\mathrm{M}})
-= (1 - 3x)\left(\alpha - \tfrac{1 - \alpha}{2}\right).
+\rho = \frac{\operatorname{median}_{\text{seeds}}(\varepsilon)}{\varepsilon^{\ast}_3}. \tag{3.1}
 ```
 
-Each row of $N$ sums to 1 (some token always comes next): $(c + b) + 2b = c + 3b = 1$, so $b = (1 - c)/3$. Check: $0.7725 + 2 \times 0.11375 = 1$.
+This hypothesis matters because it decides between two readings of the width-3 failure. If $`\rho`$ is close to one, trained models are about as good as a width-3 head allows, and the failure is storage at the readout. If $`\rho`$ is large, a width-3 head allows much better predictions than trained models reach, and the failure lies elsewhere.
 
-**The optimal prediction.** With the belief $\eta$ as a row vector (entries $\ge 0$, summing to 1), $p^{\ast} = \eta N$. Since $\eta \mathbf{1} = 1$,
+**H3 (exploratory).** *The spread between seeds at width 3 lies mostly in the placement term, not in the curve term.* Wright observed that width-3 seeds disagree. This hypothesis locates that disagreement either in the head or in the layers before it.
+
+We use two decision rules, fixed before running.
+
+- **D1 (validity).** If any trained model has $`\varepsilon < \varepsilon^{\ast}_3 - 10^{-5}`$ nats, either the optimization for $`\varepsilon^{\ast}_3`$ has not converged or the model exploits the constant $`\epsilon_{\mathrm{LN}}`$. In that case no conclusion is drawn before the cause is found.
+- **D2 (storage share).** If $`\rho \le 1.25`$, the width-3 failure is mainly the readout limit. If $`\rho \ge 2`$, most of it is not the limit. In between, the outcome is mixed. We also report the ratio for the best seed.
+
+The thresholds in D2 are arbitrary; they were fixed in advance so that they could not be moved after seeing the results. Table 2 summarizes what each outcome would tell us.
+
+| Outcome | Reading |
+|---|---|
+| $`\rho \le 1.25`$ | Trained width-3 models are about as good as a width-3 head allows. The failure is storage at the readout. |
+| $`\rho \ge 2`$ | A width-3 head allows much better predictions than trained models reach. The split (2.8) says whether the head or the placement is at fault. |
+| D1 fails | A model beats the "limit". Either the optimization for $`\varepsilon^{\ast}_3`$ is wrong or models exploit $`\epsilon_{\mathrm{LN}}`$. Both are worth reporting. |
+| H3 holds | Seed-to-seed variation at width 3 comes from the layers before the head, not from the head. |
+
+*Table 2: What each outcome of the experiments would mean.*
+
+### 3.2 Experimental configuration
+
+We use Mess3 with $`(x, \alpha) = (0.05, 0.85)`$ [8] and contexts of 10 tokens. The optimal prediction $`p^{\ast}_s`$ and the weight $`w(s)`$ of all 88,572 distinct prefixes are computed by exact enumeration using (1.2) and (1.3). The optimal loss is $`H^{\ast} = 0.80251`$ nats per token, computed in two independent ways (from all sequences and from all prefixes) that agree.
+
+**Models and training:** Each model is a transformer implemented in TransformerLens [7] with 4 layers, one attention head of width 8 per layer, an MLP of width 256 with ReLU activation, LayerNorm before each sublayer and before the unembedding, and residual stream width $`d \in \{2, 3, 4, 6, 8, 64\}`$. Each model is trained for 20,000 steps with Adam [5] and a learning rate that decays from $`10^{-3}`$ to $`10^{-5}`$ along a cosine schedule, on batches of 64 fresh sequences sampled from the process at every step. The random seed fixes the initialization and the training data. The excess loss (1.4) of every trained model is evaluated exactly over all prefixes. We train 3 seeds at every width other than 3. Following the plan, the number of seeds at width 3 was set by the time of one run: 10 seeds if one run takes less than 10 minutes and 5 otherwise. One run took 3 minutes, so we train 10 seeds at width 3, and every launched seed is reported.
+
+**Computing $`\varepsilon^{\ast}_3`$:** The vectors $`m, g, h \in H_3`$ are written in an orthonormal basis of $`H_3`$, which gives six real parameters. For the inner minimum in (2.6), we use a grid of 2,000 equally spaced values of $`\theta`$. Since each prefix sits at its best point on the curve, moving it along the curve does not change the loss to first order, so the gradient with respect to $`(m, g, h)`$ is obtained from the derivative $`q - p^{\ast}_s`$ of the KL divergence with respect to the logits at that point. We minimize with L-BFGS-B from 20 random starts and keep the best value. Before trusting the number, we run three code checks: (a) doubling the $`\theta`$ grid must change $`\varepsilon^{\ast}_3`$ by less than 1%; (b) the same code applied to the filled ellipse of Theorem 2.1(ii) must return a value near zero; (c) a curve shrunk to a single point must return the excess loss of the best constant prediction.
+
+**The curve of a trained model:** For each trained width-3 model, we feed 2,000 points of a circle of radius 100 in the mean-zero plane of the residual stream through its final LayerNorm and unembedding. Since $`100 \gg \sqrt{\epsilon_{\mathrm{LN}}}`$, LayerNorm acts as an ideal one on these points, and the resulting logits trace the curve $`\ell_{\mathrm{model}}(\theta)`$ used in (2.7).
+
+**Metric:** We report the excess loss (1.4) in nats and as a percentage of the optimal loss,
 
 ```math
-p^{\ast} = \eta\left(c\, I + b\, \mathbf{1}\mathbf{1}^{\top}\right) = c\,\eta + b\,(\eta\mathbf{1})\,\mathbf{1}^{\top} = c\,\eta + b\,\mathbf{1}^{\top},
-\qquad
-p^{\ast}_k = c\,\eta_k + b .
+E[q] = 100 \times \frac{\varepsilon}{H^{\ast}}\;\%. \tag{3.2}
 ```
 
-Because $0 \le \eta_k \le 1$,
+This metric measures how far a model is from optimal prediction on the whole distribution of prefixes. As a validation gate for the training pipeline, every width-64 model must reach $`E < 0.1\%`$.
 
-```math
-b \;\le\; p^{\ast}_k \;\le\; c + b, \qquad \text{that is,} \qquad 0.11375 \le p^{\ast}_k \le 0.7725 .
-```
+### 3.3 The readout-limited optimum
 
-Whatever the belief, every token has at least an 11.4% chance of coming next. Over all 88,572 prefixes of length 1 to 10 the smallest optimal probability is 0.117, which agrees.
-
-#### Step 10: bounded logits, so every optimal prediction is reachable
-
-The mean-zero logits of a prediction $p$ (with all $p_k > 0$) are
-
-```math
-\ell^{\ast} = \log p - \overline{\log p}\;\mathbf{1},
-\qquad \overline{\log p} = \tfrac{1}{3}\left(\log p_A + \log p_B + \log p_C\right),
-```
-
-since $\mathrm{softmax}(\log p) = p$ and Step 5 lets us remove the mean. By Step 9, each $\log p^{\ast}_k$ lies in $[\log b, \log(c + b)]$, and so does their average. Two numbers in the same interval differ by at most its length, so
-
-```math
-\left| \ell^{\ast}_k \right| \le \log(c + b) - \log b = \log\frac{c + b}{b} = \log\frac{0.7725}{0.11375} \approx \log 6.79 \approx 1.92 .
-```
-
-So all optimal mean-zero logits lie in a bounded region: within distance $R = \sqrt{3} \times 1.92 \approx 3.32$ of the origin.
-
-**Reachable.** By Step 8, the reachable logits form the filled ellipse $m + L(B)$. Multiplying $\gamma$ (or $W_U$) by $\lambda > 0$ multiplies $L$ by $\lambda$, so the ellipse can be made as large as we like. Choose $m = 0$ and $\lambda$ large enough that the ellipse contains the disc of radius $R$. Then every optimal $\ell^{\ast}$ is reachable, so every optimal prediction $p^{\ast} = \mathrm{softmax}(\ell^{\ast})$ can be produced exactly, provided the earlier layers put each prefix at the right point. That is why $\varepsilon^{\ast}_d = 0$ for $d \ge 4$.
-
-Boundedness matters: if some optimal probability could get arbitrarily close to 0, its logit would go to $-\infty$, and no finite ellipse could contain it.
-
-For $d = 3$, by contrast, the head can only reach the loop $\ell(\theta)$, while the 88,572 optimal predictions are spread over a 2-dimensional region. Whether a single loop can pass close to all of them is exactly what $\varepsilon^{\ast}_3$ measures.
-
-#### Step 11: $d = 2$ gives two points
-
-$H_2$ is the line of vectors $(v, -v)$ with $v \in \mathbb{R}$. By Steps 2 and 3, $u = (v, -v)$ with $2v^2 = 2$, so $v = \pm 1$:
-
-```math
-u \in \left\{ (1, -1),\; (-1, 1) \right\} .
-```
-
-Which one you get depends only on whether $a_1 > a_2$ or $a_1 < a_2$ (for example $a = (2, 4)$ gives $u = (-1, 1)$, as in the worked example). So $\mathrm{LN}(a)$ takes only two values, $\gamma \odot (1, -1) + \beta$ and $\gamma \odot (-1, 1) + \beta$, and so do the logits and the predictions. A width-2 head can output only two different predictions.
-
-**Definition (readout-limited optimum).**
-
-```math
-\varepsilon^{\ast}_3 = \min_{m,\,g,\,h} \sum_{\text{prefix}} w(\text{prefix}) \min_{\theta \in [0, 2\pi)} \mathrm{KL}\left(p^{\ast}_{\text{prefix}} \,\middle\|\, \mathrm{softmax}\big(\ell(\theta)\big)\right)
-```
-
-This is the excess loss of an imaginary model whose head has the best possible curve and whose earlier layers place every prefix at its best point on that curve. No width-3 model with an ideal LayerNorm can do better. By the claim above, $\varepsilon^{\ast}_d = 0$ for $d \ge 4$.
-
-**Definition (three-way split of a trained model's excess loss).**
-For a trained width-3 model, let $\ell_{\text{model}}(\theta)$ be the curve its own head produces, and
-
-```math
-\varepsilon_{\text{curve}} = \sum w \min_\theta \mathrm{KL}\left(p^{\ast} \,\middle\|\, \mathrm{softmax}\big(\ell_{\text{model}}(\theta)\big)\right).
-```
-
-Then $`\varepsilon^{\ast}_3 \le \varepsilon_{\text{curve}} \le \varepsilon`$, and
-
-```math
-\varepsilon = \underbrace{\varepsilon^{\ast}_3}_{\text{limit (storage)}} + \underbrace{\left(\varepsilon_{\text{curve}} - \varepsilon^{\ast}_3\right)}_{\text{head has a worse curve}} + \underbrace{\left(\varepsilon - \varepsilon_{\text{curve}}\right)}_{\text{prefixes placed badly on the curve}}
-```
-
-The first term is a hard limit. The second is an optimisation failure of the head. The third mixes limits on what the narrow layers can compute with optimisation; this plan cannot separate those two (see the stretch goals).
-
-### Part A: results
-
-All numbers below come from `readout_limit.py`, `three_way_split.py` and `part_a_figures.py`. Every launched seed is reported.
-
-**Setup.** Mess3 with $`(x, \alpha) = (0.05, 0.85)`$, context 10. Optimal loss $`H^{\ast}`$ = 0.80251 nats over 88,572 distinct prefixes. Each model: 4 layers, 1 attention head of width 8, MLP width 256, Adam with a cosine learning rate from $`10^{-3}`$ to $`10^{-5}`$, batch 64, 20,000 steps.
-
-#### The readout-limited optimum (R1)
+Table 3 reports $`\varepsilon^{\ast}_3`$ and the three code checks. Seventeen of the 20 random starts reach the same value $`\varepsilon^{\ast}_3 = 0.008395`$ nats, and the remaining three stop at a local minimum near 0.0120 nats. All three code checks pass. The best curve has $`m \approx 0`$, and $`g`$ and $`h`$ have almost the same length ($`\approx 1.35`$) and are almost orthogonal ($`g \cdot h \approx 0.002`$). The best curve is therefore close to a circle in the space of logits centred at the uniform prediction, which is consistent with the three-fold symmetry of Mess3.
 
 | Quantity | Value |
 |---|---|
 | $`\varepsilon^{\ast}_3`$ (nats) | 0.008395 |
-| $`\varepsilon^{\ast}_3`$ as % of $`H^{\ast}`$ | 1.046% |
-| Random starts that reached the best value | 17 out of 20 |
+| $`\varepsilon^{\ast}_3`$ as a percentage of $`H^{\ast}`$ | 1.046% |
+| Random starts that reach the best value | 17 of 20 |
 | Check (a): change when the $`\theta`$ grid is doubled | 0.001% |
 | Check (b): filled ellipse ($`d \ge 4`$ family) | 1.60e-05 nats |
-| Check (c): single point vs best constant prediction | 0.296101 vs 0.296101 nats |
+| Check (c): single point / best constant prediction | 0.296101 / 0.296101 nats |
 
-#### Excess loss against width (R2, F1)
+*Table 3: The readout-limited optimum $`\varepsilon^{\ast}_3`$ of Definition 2.4 for Mess3 with $`(x, \alpha) = (0.05, 0.85)`$ and context 10, together with the three code checks of Section 3.2.*
 
-![F1: excess loss against width](results/mess3_F1_excess_loss_by_width.png)
+### 3.4 Excess loss against width
 
-*F1. Each grey dot is one trained model; the black line joins the medians over seeds. The short orange line over width 3 is the limit $`\varepsilon^{\ast}_3`$. For widths 4 and above the limit is 0, which cannot be drawn on a log scale.* The excess loss of every model is in [`results/mess3_excess_loss_by_width.csv`](results/mess3_excess_loss_by_width.csv).
+Figure 1 and Table 4 show the excess loss of all 25 trained models. All width-64 models are within 0.020% of the optimal loss, so the validation gate is passed. The excess loss falls steeply from width 2 to width 4 and flattens beyond width 6.
 
-| Width | Seeds | Excess loss (% of $`H^{\ast}`$), lowest to highest |
+**Width 3 and width 4:** The 10 width-3 models lie between 2.139% and 10.710%, with median 2.96%, which is above the limit 1.046% for every seed. All three width-4 models (0.243–0.558%) lie below the width-3 limit, as predicted by Corollary 2.3.
+
+**Width 2:** All three width-2 models have excess loss 0.296101 nats (36.897%), which is exactly the excess loss of the best constant prediction from code check (c). Although Theorem 2.1(iii) allows a width-2 head two different predictions, the trained models output the same prediction after every prefix. One possible explanation, which we have not verified, is that at width 2 the normalized vector $`u = \pm(1, -1)`$ depends on $`a`$ only through the sign of $`a_1 - a_2`$. Its gradient with respect to $`a`$ is therefore zero almost everywhere, so no training signal reaches the earlier layers through the final LayerNorm.
+
+![Figure 1: excess loss against width](results/mess3_F1_excess_loss_by_width.png)
+
+*Figure 1: Excess loss as a percentage of the optimal loss against the residual stream width $`d`$, on logarithmic axes. Each grey dot is one trained model, and the black line joins the medians over seeds. The short orange line over $`d = 3`$ is the readout-limited optimum $`\varepsilon^{\ast}_3`$. For $`d \ge 4`$ the limit is zero, which cannot be drawn on a logarithmic scale. The excess loss of every model is in [`results/mess3_excess_loss_by_width.csv`](results/mess3_excess_loss_by_width.csv).*
+
+| Width $`d`$ | Seeds | Excess loss $`E`$ (%), lowest to highest |
 |---|---|---|
 | 2 | 3 | 36.897, 36.897, 36.897 |
 | 3 | 10 | 2.139 to 10.710 (median 2.96) |
@@ -460,17 +280,23 @@ All numbers below come from `readout_limit.py`, `three_way_split.py` and `part_a
 | 8 | 3 | 0.026, 0.029, 0.032 |
 | 64 | 3 | 0.017, 0.020, 0.020 |
 
-- **Validation gate:** every width-64 model is within 0.1% of the optimal loss (largest 0.020%).
-- **Width 4:** all three models are below the width-3 limit of 1.046%.
-- **Width 2:** all three models have excess loss 0.296101 nats, exactly the loss of the best constant prediction (code check (c)). They output the same prediction after every prefix.
+*Table 4: Excess loss (3.2) of all 25 trained models, grouped by width.*
 
-#### Three-way split at width 3 (R3, R4, F2)
+### 3.5 Three-way split at width 3
 
-![F2: three-way split of the excess loss at width 3](results/mess3_F2_three_way_split.png)
+Table 5 and Figure 2 show the three-way split (2.8) for the 10 width-3 models.
 
-*F2. One bar per width-3 seed: the limit (blue), the extra loss because the model's head has a worse curve than the best one (orange), and the extra loss because the earlier layers place prefixes badly on the model's own curve (green).*
+**Validity and the LayerNorm assumption:** No model has an excess loss below $`\varepsilon^{\ast}_3`$, so D1 passes. The smallest value of $`s(a)`$ over all prefixes and all width-3 models is 0.0502, which is 16 times $`\sqrt{\epsilon_{\mathrm{LN}}}`$. At this size, $`\epsilon_{\mathrm{LN}}`$ changes the length of the normalized vector by about 0.2%, so the ideal-LayerNorm assumption of Proposition 2.6 holds to good accuracy.
 
-| Seed | Excess loss (nats) | % of $`H^{\ast}`$ | Limit | Curve term | Placement term | Smallest $`s(a)`$ |
+**Storage share (H2, D2):** The storage ratio (3.1) is $`\rho = 2.83`$ for the median seed and 2.04 for the best seed. By D2, most of the width-3 excess loss is not the limit. The limit accounts for about $`1/\rho \approx 35\%`$ of the median excess loss and for 49% of the excess loss of the best seed.
+
+**Where the rest sits:** The placement term is the largest of the three terms for every seed. Summed over the ten seeds, the limit, the curve term and the placement term make up 26%, 14% and 59% of the total excess loss.
+
+**Two groups of seeds:** The seeds fall into two groups. For seeds 0–4, the curve term is below 0.0004 nats, so the head has found an almost optimal curve, and the excess loss lies between 2.1% and 2.7%. For seeds 5–9, the curve term lies between 0.005 and 0.021 nats, and the excess loss lies between 3.2% and 10.7%. Seed 7, with an excess loss of 10.7%, is an outlier with the largest curve and placement terms. To check that this variation comes from the seed and not from noise between runs, we trained seed 5 a second time and obtained the same excess loss (3.87%). No code file was modified while the models were trained, and the model files and numbers reported here are from the first run.
+
+**Spread between seeds (H3):** The difference between the largest and the smallest value over the ten seeds is 0.047 nats for the placement term and 0.021 nats for the curve term. The spread is therefore larger in the placement term, but the curve term also contributes a substantial part of it. H3 is only partly supported.
+
+| Seed | $`\varepsilon`$ (nats) | $`E`$ (%) | Limit | Curve term | Placement term | Smallest $`s(a)`$ |
 |---|---|---|---|---|---|---|
 | 0 | 0.018230 | 2.272 | 0.008395 | 0.000140 | 0.009695 | 0.3145 |
 | 1 | 0.019632 | 2.446 | 0.008395 | 0.000176 | 0.011061 | 0.0647 |
@@ -483,28 +309,94 @@ All numbers below come from `readout_limit.py`, `three_way_split.py` and `part_a
 | 8 | 0.027862 | 3.472 | 0.008395 | 0.005809 | 0.013657 | 2.8076 |
 | 9 | 0.052377 | 6.527 | 0.008395 | 0.006325 | 0.037657 | 0.3280 |
 
-The numbers are in [`results/mess3_three_way_split.csv`](results/mess3_three_way_split.csv).
+*Table 5: Three-way split (2.8) of the excess loss of the ten width-3 models. All terms are in nats. The last column is the smallest standard deviation $`s(a)`$ of the final residual stream over all prefixes, used for the LayerNorm check. The numbers are in [`results/mess3_three_way_split.csv`](results/mess3_three_way_split.csv).*
 
-- **Loophole check (R5):** smallest $`s(a)`$ over all width-3 models = 0.0502, which is 16 times $`\sqrt{\epsilon_{\mathrm{LN}}}`$ = 0.0032. At that size $`\epsilon_{\mathrm{LN}}`$ changes the normalised vector by about 0.2%.
-- **D1 (validity):** passed. No model has an excess loss below the limit.
-- **D2 (storage share):** $`\rho`$ = 2.83 for the median seed and 2.04 for the best seed, so by the registered rule most of the width-3 excess loss is not the limit.
-- **H3:** the spread between seeds (largest minus smallest) is 0.021367 nats in the curve term and 0.047416 nats in the placement term.
-- **Two groups of seeds:** seeds 0–4 have a curve term below 0.0004 nats and excess loss 2.1–2.7%; seeds 5–9 have a curve term of 0.005–0.021 nats and excess loss 3.2–10.7%.
-- **Reproducibility:** seed 5 was trained a second time and gave the same excess loss (3.87%). The model files and the numbers above are from the first run.
+![Figure 2: three-way split of the excess loss at width 3](results/mess3_F2_three_way_split.png)
 
-#### The curves (F3)
+*Figure 2: Three-way split of the excess loss for each width-3 seed, as a percentage of the optimal loss: the readout limit $`\varepsilon^{\ast}_3`$ (blue), the extra loss because the model's head has a worse curve than the best one (orange), and the extra loss because the earlier layers place prefixes badly on the model's own curve (green).*
 
-![F3: optimal predictions with the best width-3 curve and a trained model's curve](results/mess3_F3_curves.png)
+### 3.6 The curves
 
-*F3. Grey: the optimal prediction after each of the 88,572 prefixes, drawn in the triangle of predictions over the tokens A, B and C. Black: the best curve any width-3 head can produce. Dashed: the curve of the trained width-3 model with the median excess loss (seed 6). A width-3 model can only output predictions on its own curve.*
+Figure 3 shows the optimal predictions of all prefixes in the triangle of predictions, together with the best width-3 curve and the curve of the trained model with the median excess loss (seed 6). The optimal predictions fill a two-dimensional fractal region, while a width-3 model can only output predictions on its own closed curve. The best curve runs close to the outer edge of this region. A single loop cannot pass through all the optimal predictions, which is the geometric reason for $`\varepsilon^{\ast}_3 > 0`$ in our computation.
 
-#### What this means
+![Figure 3: optimal predictions with the best width-3 curve and a trained model's curve](results/mess3_F3_curves.png)
 
-A width-3 head allows much better than trained models reach. The split says whether the head or the placement is at fault.
+*Figure 3: Optimal next-token predictions after each of the 88,572 prefixes (grey), drawn in the triangle of predictions over the tokens A, B and C. The solid black curve is the best curve any width-3 head can produce, which attains $`\varepsilon^{\ast}_3`$. The dashed curve is the curve of the trained width-3 model with the median excess loss (seed 6).*
 
+Table 6 summarizes the outcome of each hypothesis and decision rule.
 
-## Acknowledgements
-This project builds on Kyle J. Wright's
-[squeezing-belief-geometries](https://github.com/KyleJWright/squeezing-belief-geometries)
-(commit `fb1ea80`, MIT License), which replicates Shai et al. (2024),
-[arXiv:2405.15943](https://arxiv.org/abs/2405.15943).
+| Hypothesis or rule | Outcome |
+|---|---|
+| H1 | $`\varepsilon^{\ast}_3 = 0.008395`$ nats (1.046%) in our computation; width-4 models lie below it. A proof that $`\varepsilon^{\ast}_3 > 0`$ remains open. |
+| D1 | Passed. No width-3 model is below the limit, and the LayerNorm check holds. |
+| H2, D2 | $`\rho = 2.83`$ (median seed), 2.04 (best seed): most of the width-3 excess loss is not the limit. |
+| H3 | Partly supported. The spread between seeds is larger in the placement term (0.047 nats) than in the curve term (0.021 nats), but both contribute. |
+
+*Table 6: Outcome of the hypotheses and decision rules of Section 3.1.*
+
+## 4 Conclusion
+
+We have developed a probe-free analysis of the failure of narrow transformers trained on the Mess3 process. The approach first characterizes the predictions that a head consisting of a LayerNorm and an unembedding can reach: a closed curve described by five numbers at width 3, and a filled ellipse that contains every optimal prediction at width 4 or more. Using this characterization, we defined and computed the readout-limited optimum $`\varepsilon^{\ast}_3`$, the smallest excess loss any width-3 head allows, and split the excess loss of each trained width-3 model into the limit, a curve term and a placement term. Numerical experiments show that the readout limit is real but small: $`\varepsilon^{\ast}_3 = 1.046\%`$ of the optimal loss, while the median trained width-3 model is 2.96% above optimal, so that the limit accounts for about one third of the median excess loss. The remaining two thirds lie mainly in the placement of prefixes on the model's own curve, that is, in the layers before the head. The seeds fall into two groups: in half of them the head finds an almost optimal curve, while in the other half the curve term becomes substantial, and this variation is reproducible for a fixed seed. These results suggest that Wright's width-3 failure is partly storage at the readout, but that the median trained model loses about 2.8 times as much as the readout forces. Since all seeds share the same architecture, the large spread between them is an optimization effect. The analysis has limitations. The limit assumes an ideal LayerNorm, which we checked for every model; $`\varepsilon^{\ast}_3`$ is the best value found by a local optimizer from 20 starts; all statements are for one process and a context of 10 tokens; and the placement term mixes computation and optimization. Future work includes a proof that $`\varepsilon^{\ast}_3 > 0`$, an experiment that separates computation from optimization in the placement term, for example by training width-3 models with the head fixed at the best curve, and Part B of the plan, which addresses Wright's second limitation: decoding the belief through the model's own head, $`\hat\eta_s = (q_s - b\mathbf{1})/c`$ by Lemma 2.2, without a fitted probe. By Pinsker's inequality, this decode satisfies $`\sum_s w(s)\lVert\hat\eta_s - \eta_s\rVert_2^2 \le 2\varepsilon/c^2`$, which ties the error of the belief decode directly to the excess loss and can be compared with the linear probe at every width.
+
+## 5 Reproducing the results
+
+The code requires the packages in `requirements.txt` (`numpy`, `torch`, `matplotlib`, `transformer_lens`, `scipy`). From the root of the repository:
+
+```bash
+# Mess3 data, optimal loss and distinct prefixes (prints 0.80251 and 88572)
+python3 data_generating_processes/mess3.py
+
+# Train the models: 10 seeds at width 3, 3 seeds at the other widths
+for seed in 0 1 2 3 4 5 6 7 8 9; do python3 train.py --process mess3 --d_model 3 --seed $seed --steps 20000 --log_every 5000; done
+for width in 2 4 6 8 64; do for seed in 0 1 2; do python3 train.py --process mess3 --d_model $width --seed $seed --steps 20000 --log_every 5000; done; done
+
+# Readout-limited optimum and code checks (Table 3)
+python3 readout_limit.py
+
+# Three-way split, loophole check, D1, D2 and H3 (Table 5)
+python3 three_way_split.py --seeds 0 1 2 3 4 5 6 7 8 9
+
+# Excess loss of every model and Figures 1-3
+python3 part_a_figures.py --width3_seeds 0 1 2 3 4 5 6 7 8 9
+```
+
+| File | Purpose |
+|---|---|
+| `data_generating_processes/mess3.py` | The Mess3 process, beliefs, optimal loss and distinct prefixes |
+| `data_generating_processes/z1r.py` | The Z1R process used in the earlier replication |
+| `model.py` | The transformer (TransformerLens) |
+| `train.py` | Training with exact evaluation of the loss (`--process z1r` or `mess3`) |
+| `readout_limit.py` | Computation of $`\varepsilon^{\ast}_3`$ and the three code checks |
+| `three_way_split.py` | Three-way split, loophole check and decision rules |
+| `part_a_figures.py` | Figures 1–3 and the excess loss of every model |
+| `fitting.py`, `probing.py`, `figures.py` | Linear probes and figures for the Z1R replication |
+
+## Acknowledgment
+
+This work was carried out as part of the BlueDot Technical AI Safety Project sprint. It builds on Kyle J. Wright's [squeezing-belief-geometries](https://github.com/KyleJWright/squeezing-belief-geometries) (commit `fb1ea80`, MIT License) [9], which replicates Shai et al. (2024) [8].
+
+## Declaration of AI use
+
+Claude (Anthropic) was used to help write the analysis code (the Mess3 process, the computation of $`\varepsilon^{\ast}_3`$, the three-way split and the figures), to help derive and check the statements in Section 2, and to draft the text of this README from the author's research plan, results and notes. All experiments were run by the author. The author reviewed the code, the derivations and the text, and takes full responsibility for the content of this repository.
+
+## References
+
+[1] G. Alain and Y. Bengio. "Understanding intermediate layers using linear classifier probes". In: [arXiv:1610.01644](https://arxiv.org/abs/1610.01644) (2016).
+
+[2] J. L. Ba, J. R. Kiros, and G. E. Hinton. "Layer normalization". In: [arXiv:1607.06450](https://arxiv.org/abs/1607.06450) (2016).
+
+[3] S. Brody, U. Alon, and E. Yahav. "On the expressivity role of LayerNorm in Transformers' attention". In: [arXiv:2305.02582](https://arxiv.org/abs/2305.02582) (2023).
+
+[4] J. Hewitt and P. Liang. "Designing and interpreting probes with control tasks". In: Proceedings of EMNLP-IJCNLP (2019), pp. 2733–2743.
+
+[5] D. P. Kingma and J. Ba. "Adam: A method for stochastic optimization". In: International Conference on Learning Representations. 2015.
+
+[6] S. E. Marzen and J. P. Crutchfield. "Nearly maximally predictive features and their dimensions". In: [arXiv:1702.08565](https://arxiv.org/abs/1702.08565) (2017).
+
+[7] N. Nanda and J. Bloom. TransformerLens. GitHub repository, 2022. https://github.com/TransformerLensOrg/TransformerLens
+
+[8] A. S. Shai, S. E. Marzen, L. Teixeira, A. Gietelink Oldenziel, and P. M. Riechers. "Transformers represent belief state geometry in their residual stream". In: [arXiv:2405.15943](https://arxiv.org/abs/2405.15943) (2024).
+
+[9] K. J. Wright. Squeezing Belief Geometries. GitHub repository, 2026, commit `fb1ea80`. https://github.com/KyleJWright/squeezing-belief-geometries
+
+[10] Z. Yang, Z. Dai, R. Salakhutdinov, and W. W. Cohen. "Breaking the softmax bottleneck: A high-rank RNN language model". In: [arXiv:1711.03953](https://arxiv.org/abs/1711.03953) (2017).
