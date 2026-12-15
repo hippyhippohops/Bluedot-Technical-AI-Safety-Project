@@ -445,6 +445,63 @@ All numbers below come from `readout_limit.py`, `three_way_split.py` and `part_a
 | Check (b): filled ellipse ($`d \ge 4`$ family) | 1.60e-05 nats |
 | Check (c): single point vs best constant prediction | 0.296101 vs 0.296101 nats |
 
+#### Excess loss against width (R2, F1)
+
+![F1: excess loss against width](results/mess3_F1_excess_loss_by_width.png)
+
+*F1. Each grey dot is one trained model; the black line joins the medians over seeds. The short orange line over width 3 is the limit $`\varepsilon^{\ast}_3`$. For widths 4 and above the limit is 0, which cannot be drawn on a log scale.* The excess loss of every model is in [`results/mess3_excess_loss_by_width.csv`](results/mess3_excess_loss_by_width.csv).
+
+| Width | Seeds | Excess loss (% of $`H^{\ast}`$), lowest to highest |
+|---|---|---|
+| 2 | 3 | 36.897, 36.897, 36.897 |
+| 3 | 10 | 2.139 to 10.710 (median 2.96) |
+| 4 | 3 | 0.243, 0.355, 0.558 |
+| 6 | 3 | 0.031, 0.031, 0.040 |
+| 8 | 3 | 0.026, 0.029, 0.032 |
+| 64 | 3 | 0.017, 0.020, 0.020 |
+
+- **Validation gate:** every width-64 model is within 0.1% of the optimal loss (largest 0.020%).
+- **Width 4:** all three models are below the width-3 limit of 1.046%.
+- **Width 2:** all three models have excess loss 0.296101 nats, exactly the loss of the best constant prediction (code check (c)). They output the same prediction after every prefix.
+
+#### Three-way split at width 3 (R3, R4, F2)
+
+![F2: three-way split of the excess loss at width 3](results/mess3_F2_three_way_split.png)
+
+*F2. One bar per width-3 seed: the limit (blue), the extra loss because the model's head has a worse curve than the best one (orange), and the extra loss because the earlier layers place prefixes badly on the model's own curve (green).*
+
+| Seed | Excess loss (nats) | % of $`H^{\ast}`$ | Limit | Curve term | Placement term | Smallest $`s(a)`$ |
+|---|---|---|---|---|---|---|
+| 0 | 0.018230 | 2.272 | 0.008395 | 0.000140 | 0.009695 | 0.3145 |
+| 1 | 0.019632 | 2.446 | 0.008395 | 0.000176 | 0.011061 | 0.0647 |
+| 2 | 0.017165 | 2.139 | 0.008395 | 0.000090 | 0.008680 | 0.5395 |
+| 3 | 0.018367 | 2.289 | 0.008395 | 0.000145 | 0.009827 | 0.0502 |
+| 4 | 0.021996 | 2.741 | 0.008395 | 0.000383 | 0.013218 | 0.4979 |
+| 5 | 0.031030 | 3.867 | 0.008395 | 0.006255 | 0.016380 | 1.6932 |
+| 6 | 0.025533 | 3.182 | 0.008395 | 0.005220 | 0.011918 | 1.2373 |
+| 7 | 0.085948 | 10.710 | 0.008395 | 0.021457 | 0.056096 | 1.4801 |
+| 8 | 0.027862 | 3.472 | 0.008395 | 0.005809 | 0.013657 | 2.8076 |
+| 9 | 0.052377 | 6.527 | 0.008395 | 0.006325 | 0.037657 | 0.3280 |
+
+The numbers are in [`results/mess3_three_way_split.csv`](results/mess3_three_way_split.csv).
+
+- **Loophole check (R5):** smallest $`s(a)`$ over all width-3 models = 0.0502, which is 16 times $`\sqrt{\epsilon_{\mathrm{LN}}}`$ = 0.0032. At that size $`\epsilon_{\mathrm{LN}}`$ changes the normalised vector by about 0.2%.
+- **D1 (validity):** passed. No model has an excess loss below the limit.
+- **D2 (storage share):** $`\rho`$ = 2.83 for the median seed and 2.04 for the best seed, so by the registered rule most of the width-3 excess loss is not the limit.
+- **H3:** the spread between seeds (largest minus smallest) is 0.021367 nats in the curve term and 0.047416 nats in the placement term.
+- **Two groups of seeds:** seeds 0–4 have a curve term below 0.0004 nats and excess loss 2.1–2.7%; seeds 5–9 have a curve term of 0.005–0.021 nats and excess loss 3.2–10.7%.
+- **Reproducibility:** seed 5 was trained a second time and gave the same excess loss (3.87%). The model files and the numbers above are from the first run.
+
+#### The curves (F3)
+
+![F3: optimal predictions with the best width-3 curve and a trained model's curve](results/mess3_F3_curves.png)
+
+*F3. Grey: the optimal prediction after each of the 88,572 prefixes, drawn in the triangle of predictions over the tokens A, B and C. Black: the best curve any width-3 head can produce. Dashed: the curve of the trained width-3 model with the median excess loss (seed 6). A width-3 model can only output predictions on its own curve.*
+
+#### What this means
+
+A width-3 head allows much better than trained models reach. The split says whether the head or the placement is at fault.
+
 
 ## Acknowledgements
 This project builds on Kyle J. Wright's
