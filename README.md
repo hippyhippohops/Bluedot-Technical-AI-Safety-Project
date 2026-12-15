@@ -428,6 +428,23 @@ Then $`\varepsilon^{\ast}_3 \le \varepsilon_{\text{curve}} \le \varepsilon`$, an
 
 The first term is a hard limit. The second is an optimisation failure of the head. The third mixes limits on what the narrow layers can compute with optimisation; this plan cannot separate those two (see the stretch goals).
 
+### Part A: results
+
+All numbers below come from `readout_limit.py`, `three_way_split.py` and `part_a_figures.py`. Every launched seed is reported.
+
+**Setup.** Mess3 with $`(x, \alpha) = (0.05, 0.85)`$, context 10. Optimal loss $`H^{\ast}`$ = 0.80251 nats over 88,572 distinct prefixes. Each model: 4 layers, 1 attention head of width 8, MLP width 256, Adam with a cosine learning rate from $`10^{-3}`$ to $`10^{-5}`$, batch 64, 20,000 steps.
+
+#### The readout-limited optimum (R1)
+
+| Quantity | Value |
+|---|---|
+| $`\varepsilon^{\ast}_3`$ (nats) | 0.008395 |
+| $`\varepsilon^{\ast}_3`$ as % of $`H^{\ast}`$ | 1.046% |
+| Random starts that reached the best value | 17 out of 20 |
+| Check (a): change when the $`\theta`$ grid is doubled | 0.001% |
+| Check (b): filled ellipse ($`d \ge 4`$ family) | 1.60e-05 nats |
+| Check (c): single point vs best constant prediction | 0.296101 vs 0.296101 nats |
+
 
 ## Acknowledgements
 This project builds on Kyle J. Wright's
