@@ -233,7 +233,7 @@ Because each is multiplied by $P$, the vectors $m$, $g$ and $h$ all lie in the m
 
 so the curve is the unit circle sent through the linear map $M$ and then shifted by $m$. A linear map sends a circle to an ellipse (stretched and rotated); if $g$ and $h$ are parallel it is squashed flat into a line segment, and if both are zero it is a single point.
 
-| Step | Formula | Space | Shape as $a$ varies ($d = 3$) |
+| Step | Formula | Space | Shape when $`d = 3`$ |
 |---|---|---|---|
 | Final residual stream | $a$ | $\mathbb{R}^3$ (residual stream) | anything |
 | Normalise | $u = (a - \bar a\mathbf{1})/s(a)$ | plane $H_3$ of the residual stream | circle, radius $\sqrt{3}$ |
@@ -279,7 +279,7 @@ Check against the usual description of an ellipse in the plane: centre (2 number
 
 Take $d = 4$ first. By Step 4, $u$ lies on a sphere $S^2$ of radius 2 inside the 3-dimensional slice $H_4$ of $\mathbb{R}^4$.
 
-| Step | Formula | Space | Shape as $a$ varies ($d = 4$) |
+| Step | Formula | Space | Shape when $`d = 4`$ |
 |---|---|---|---|
 | Final residual stream | $a$ | $\mathbb{R}^4$ (residual stream) | anything |
 | Normalise | $u = (a - \bar a\mathbf{1})/s(a)$ | 3-dimensional slice $H_4$ of $\mathbb{R}^4$ | sphere $S^2$, radius 2 |
