@@ -373,7 +373,7 @@ This work was carried out as part of the BlueDot Technical AI Safety Project spr
 
 ## Declaration of AI use
 
-Claude (Anthropic) was used to help write the analysis code (the Mess3 process, the computation of $`\varepsilon^{\ast}_3`$, the three-way split and the figures), to help derive and check the statements in Section 2, and to draft the text of this README from the author's research plan, results and notes. All experiments were run by the author. The author reviewed the code, the derivations and the text, and takes full responsibility for the content of this repository.
+Claude (Anthropic) was used to aid in some of the code, to help check the statements in Section~\ref{sec:theory}. All experiments were run by the author. The author reviewed the code, the derivations and the text, and takes full responsibility for the content of this report.
 
 ## References
 
