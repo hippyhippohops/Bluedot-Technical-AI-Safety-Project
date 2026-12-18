@@ -10,7 +10,7 @@
 \usepackage[hidelinks]{hyperref}
 \usepackage{url}
 
-\graphicspath{{results/}{../results/}}
+\graphicspath{{results/}}
 \numberwithin{equation}{section}
 
 \theoremstyle{plain}
@@ -35,7 +35,7 @@
 \title{How Much of a Narrow Transformer's Failure Is Forced by Its Readout?\\
 A Readout-Limited Optimum for Belief-State Prediction on Mess3}
 \author{Aravinth Ravi}
-\date{December 2026}
+\date{December 2026\\[2pt] \small Working draft, last updated 18 December 2026}
 
 \begin{document}
 \maketitle
@@ -43,6 +43,13 @@ A Readout-Limited Optimum for Belief-State Prediction on Mess3}
 \begin{abstract}
 We study in this report how much of the prediction error of a narrow transformer trained on a hidden Markov process is forced by the geometry of its output head, and how much is due to the layers before it. Recent work has shown that transformers trained on the Mess3 process represent the belief states of the process linearly in their residual stream, and that this representation is lost when the width of the residual stream is reduced from four to three. Whether this failure is caused by storage, computation or optimization has remained open. In the first step, we characterize the set of next-token predictions that a head consisting of a final LayerNorm and an unembedding can produce. For width three this set is a closed curve, while for width four or more it contains every optimal prediction of Mess3. In the second step, we compute the smallest excess loss that any width-three head allows, by optimizing over all such curves with every prefix placed at its best point. We then split the excess loss of each trained width-three model into three terms: the readout limit, the extra loss of the model's own curve, and the extra loss from placing prefixes badly on that curve. Numerical experiments with 25 trained models show that the readout limit is $1.046\%$ of the optimal loss, that it accounts for about one third of the excess loss of the median width-three model, and that the remaining loss and the large spread between random seeds lie mainly in the placement of prefixes on the curve.
 \end{abstract}
+
+\begin{center}
+\small\textbf{Work in progress.} This report is a
+working draft and has not been peer reviewed. It may contain mistakes in the
+mathematics, the code or the interpretation of the results. Corrections are
+welcome through the issue tracker of the repository linked under ``Code''.
+\end{center}
 
 \noindent\textbf{Keywords:} belief states, hidden Markov models, transformers, residual stream width, LayerNorm, readout limit, interpretability
 
