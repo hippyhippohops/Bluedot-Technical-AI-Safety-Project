@@ -373,7 +373,7 @@ This work was carried out as part of the BlueDot Technical AI Safety Project spr
 
 ## Declaration of AI use
 
-Claude (Anthropic) was used to aid in some of the code, to help check the statements in Section~\ref{sec:theory}. All experiments were run by the author. The author reviewed the code, the derivations and the text, and takes full responsibility for the content of this report.
+Claude (Anthropic) was used to aid in some of the code and to help check the mathematical statements. All experiments were run by the author. The author reviewed the code, the derivations and the text, and takes full responsibility for the content of this report.
 
 ## References
 
