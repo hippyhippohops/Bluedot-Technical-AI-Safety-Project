@@ -2,7 +2,7 @@
 
 **Aravinth Ravi** 
 
-**[Read the full report (PDF)](report/readout_limit_report.pdf)** · [LaTeX source](report/readout_limit_report.tex)
+**[Read the full report (PDF)](report/readout_limit_report.pdf)**
 
 > [!WARNING]
 > **Work in progress (last updated 18 December 2026).** This project is not finished and has not been peer reviewed. It may contain mistakes in the mathematics, the code or the interpretation of the results. If you find an error, please contact the author.
